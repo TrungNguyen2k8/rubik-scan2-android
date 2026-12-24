@@ -4,10 +4,18 @@ import com.rubikscan2.core.Face
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
 data class Point2D(val x: Float, val y: Float)
+
+data class CubePose(
+    val cx: Float,
+    val cy: Float,
+    val radius: Float,
+    val angleDeg: Float = 0f,
+)
 
 data class FaceQuad(
     val tl: Point2D,
@@ -139,18 +147,48 @@ data class HexRig(
     }
 
     companion object {
-        fun defaultForViewport(width: Float, height: Float, radiusFactor: Float = 0.39f): HexRig {
-            val cx = width / 2f
-            val cy = height / 2f
-            val r = min(width, height) * radiusFactor
+        fun fromPose(pose: CubePose): HexRig {
             val outer = List(6) { i ->
-                val angle = (-90.0 + i * 60.0) * PI / 180.0
+                val angle = (-90.0 + pose.angleDeg + i * 60.0) * PI / 180.0
                 Point2D(
-                    x = cx + (r * cos(angle)).toFloat(),
-                    y = cy + (r * sin(angle)).toFloat(),
+                    x = pose.cx + (pose.radius * cos(angle)).toFloat(),
+                    y = pose.cy + (pose.radius * sin(angle)).toFloat(),
                 )
             }
-            return HexRig(Point2D(cx, cy), outer)
+            return HexRig(Point2D(pose.cx, pose.cy), outer)
         }
+
+        fun defaultForViewport(width: Float, height: Float, radiusFactor: Float = 0.39f): HexRig =
+            fromPose(CubePose(width / 2f, height / 2f, min(width, height) * radiusFactor, 0f))
     }
+}
+
+/**
+ * Exact coordinate conversion matching CameraX PreviewView.ScaleType.FILL_CENTER.
+ */
+object CoordinateMapper {
+    fun imageToView(pt: Point2D, imgW: Float, imgH: Float, viewW: Float, viewH: Float): Point2D {
+        if (imgW <= 0f || imgH <= 0f || viewW <= 0f || viewH <= 0f) return pt
+        val scale = max(viewW / imgW, viewH / imgH)
+        val offsetX = (viewW - imgW * scale) / 2f
+        val offsetY = (viewH - imgH * scale) / 2f
+        return Point2D(pt.x * scale + offsetX, pt.y * scale + offsetY)
+    }
+
+    fun viewToImage(pt: Point2D, imgW: Float, imgH: Float, viewW: Float, viewH: Float): Point2D {
+        if (imgW <= 0f || imgH <= 0f || viewW <= 0f || viewH <= 0f) return pt
+        val scale = max(viewW / imgW, viewH / imgH)
+        val offsetX = (viewW - imgW * scale) / 2f
+        val offsetY = (viewH - imgH * scale) / 2f
+        return Point2D(
+            ((pt.x - offsetX) / scale).coerceIn(0f, imgW - 1f),
+            ((pt.y - offsetY) / scale).coerceIn(0f, imgH - 1f),
+        )
+    }
+
+    fun rigImageToView(rig: HexRig, imgW: Float, imgH: Float, viewW: Float, viewH: Float): HexRig =
+        HexRig(
+            center = imageToView(rig.center, imgW, imgH, viewW, viewH),
+            outer = rig.outer.map { imageToView(it, imgW, imgH, viewW, viewH) },
+        )
 }

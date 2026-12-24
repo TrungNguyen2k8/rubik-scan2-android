@@ -33,6 +33,7 @@ data class FrameEvaluation(
     val capturedPhoto2: CapturedCorner?,
     val gateFlags: GateFlags,
     val justLocked: Boolean,
+    val detectedRig: HexRig? = null,
 )
 
 /**
@@ -57,6 +58,7 @@ class AutoCaptureAnalyzer(
     private var cooldownCount = 0
     private val recentFrames = ArrayDeque<List<SampledPatch>>(6)
     private var previousFrame: List<SampledPatch>? = null
+    private var previousPose: CubePose? = null
     private var photo1: CapturedCorner? = null
     private var photo2: CapturedCorner? = null
     private var latestSample: List<SampledPatch>? = null
@@ -69,6 +71,7 @@ class AutoCaptureAnalyzer(
         cooldownCount = 0
         recentFrames.clear()
         previousFrame = null
+        previousPose = null
         photo1 = null
         photo2 = null
         latestSample = null
@@ -82,7 +85,63 @@ class AutoCaptureAnalyzer(
         val left = StickerSampler.sampleFace(image, rig.rawQuad(RhombusSlot.LEFT))
         val all27 = top + right + left
         val sharpness = StickerSampler.estimateSharpness(image, rig)
-        return processSampled(all27, sharpness)
+        return processSampled(all27, sharpness).copy(detectedRig = rig)
+    }
+
+    /**
+     * Reticle-free dynamic frame analysis: checks pose stability in addition to the 4 color/sharpness gates.
+     */
+    fun processDynamicFrame(image: RgbImage, detected: DetectedPose?): FrameEvaluation {
+        if (detected == null) {
+            stableCount = 0
+            recentFrames.clear()
+            previousFrame = null
+            previousPose = null
+            val msg = when (step) {
+                CaptureStep.PHOTO_1_UFR -> "Hướng camera vào góc khối Rubik (hoặc chạm vào khối)"
+                CaptureStep.FLIP_COOLDOWN -> "Đã chụp góc 1! Lật sang góc đối diện (3 mặt còn lại)"
+                CaptureStep.PHOTO_2_DBL -> "Hướng camera vào góc đối diện (hoặc chạm vào khối)"
+                CaptureStep.COMPLETE -> "Đã chụp đủ 2 góc! Đang xử lý..."
+            }
+            if (step == CaptureStep.FLIP_COOLDOWN) {
+                cooldownCount++
+                if (cooldownCount >= cooldownFrames) {
+                    step = CaptureStep.PHOTO_2_DBL
+                }
+            }
+            return FrameEvaluation(
+                step = step,
+                lockProgress = 0f,
+                statusMessageVi = msg,
+                previewColors = emptyList(),
+                capturedPhoto1 = photo1,
+                capturedPhoto2 = photo2,
+                gateFlags = GateFlags(false, false, false, false, false),
+                justLocked = false,
+                detectedRig = null,
+            )
+        }
+
+        val pose = detected.pose
+        val prevP = previousPose
+        val poseSteady = prevP != null &&
+            kotlin.math.hypot(pose.cx - prevP.cx, pose.cy - prevP.cy) <= pose.radius * 0.055f &&
+            kotlin.math.abs(pose.radius - prevP.radius) <= pose.radius * 0.055f &&
+            kotlin.math.abs(pose.angleDeg - prevP.angleDeg) <= 4.5f
+        previousPose = pose
+
+        val rig = detected.rig
+        val top = StickerSampler.sampleFace(image, rig.rawQuad(RhombusSlot.TOP))
+        val right = StickerSampler.sampleFace(image, rig.rawQuad(RhombusSlot.RIGHT))
+        val left = StickerSampler.sampleFace(image, rig.rawQuad(RhombusSlot.LEFT))
+        val all27 = top + right + left
+        val sharpness = StickerSampler.estimateSharpness(image, rig)
+
+        if (!poseSteady && stableCount > 1) {
+            stableCount = 1
+            recentFrames.clear()
+        }
+        return processSampled(all27, sharpness).copy(detectedRig = rig)
     }
 
     fun processSampled(all27: List<SampledPatch>, sharpness: Float): FrameEvaluation {

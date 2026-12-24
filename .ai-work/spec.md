@@ -20,3 +20,9 @@
 - Photo 2 (`DBL`, rot 0..2, `v(i)=V[(i+rot*2)%6]`): D=(v5,v0,v1,C), B=(v2,v3,C,v1), L=(v3,v4,v5,C).
 - All 6 Rubik invariants validated before solving; auto-repair preserves exact 9 stickers/color.
 - Zero `.jks`, passwords, or `local.properties` ever committed to Git.
+
+## v1.1.0 Delta (Markerless Auto-Pose Detection)
+- `CubePose(cx, cy, radius, angleDeg)`, `HexRig.fromPose(pose)`, `CoordinateMapper.{imageToView,viewToImage,rigImageToView}` (`FILL_CENTER`).
+- `CubePoseDetector` interface + pure-Kotlin `AutoPoseTracker` (coarse-to-fine vividness/grid/Y-seam/outer-silhouette scorer + EMA smoothing + Tap-to-Lock).
+- `AutoCaptureAnalyzer.processDynamicFrame(image, detectedPose)` adds pose stability check (`centerDist < 0.045*r`, `|Δr| < 0.045*r`, `|Δθ| < 4°`).
+- `TwoPhotoScanScreen`: NO fixed center hexagon, NO dark full-screen vignette; floating AR wireframe hugs detected cube + Tap-to-Lock focus ring.

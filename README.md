@@ -7,7 +7,7 @@
 - Các bản sau sẽ **tự kiểm tra cập nhật ngay trong ứng dụng**, xác thực mã kiểm tra **SHA-256** và cài đè trực tiếp không mất dữ liệu.
 
 ## Tính năng chính
-- **Tự động chụp 2 góc không cần thư viện ảnh:** Khung ngắm lục giác đẳng cự thời gian thực (`U·F·R` → `D·B·L`) với 4 điều kiện khóa khung: 3 tâm khác màu, độ đồng nhất 27 ô, độ nét ảnh, ổn định 6 khung liên tiếp (+ trung vị 5 khung) và **cổng chống chụp trùng góc 1**.
+- **Tự động nhận diện & bám khối không cần khung cố định (`v1.1.0`):** `AutoPoseTracker` thuần Kotlin tự tìm vị trí, kích thước và góc nghiêng khối Rubik (`U·F·R` → `D·B·L`), vẽ lưới AR bám sát khối, hỗ trợ **Tap-to-Lock** chạm trực tiếp vào khối khi nền rối, kèm 4 điều kiện khóa khung và **cổng chống chụp trùng góc 1**.
 - **Nhận dạng màu bền vững (Pure Kotlin CV):** Biến đổi Homography 3×3 (không cần OpenCV `.so`), loại 15% điểm lóa sáng & bóng viền, phân loại **CIELAB (ΔE2000)** + **Min-Cost Balanced Flow** ép chính xác 9 ô/màu theo 6 tâm.
 - **Tự khớp xoay & tự sửa lỗi:** Tự thử cả 3 phép xoay 120° quanh đỉnh `DBL`, kiểm định **6 bất biến toán học nhóm Rubik**, tự hiệu chỉnh cặp ô nhiễu ánh sáng có chi phí thấp nhất.
 - **Giải offline & Hướng dẫn 3D:** `min2phase` chạy nền trên `Dispatchers.Default`, hiển thị khối 3D tương tác (Compose Canvas, mũi tên chỉ hướng, giải thích tiếng Việt), hỗ trợ tốc độ từ `0.6 TPS` (Chậm) đến `16.98 TPS` (Tốc độ tay kỷ lục).

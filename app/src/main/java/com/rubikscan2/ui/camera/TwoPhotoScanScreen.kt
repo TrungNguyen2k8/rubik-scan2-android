@@ -13,6 +13,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +22,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +45,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,15 +55,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -73,13 +78,19 @@ import com.rubikscan2.ui.theme.SurfaceSlate
 import com.rubikscan2.ui.theme.TextMuted
 import com.rubikscan2.ui.theme.TrophyGold
 import com.rubikscan2.vision.AutoCaptureAnalyzer
+import com.rubikscan2.vision.AutoPoseTracker
 import com.rubikscan2.vision.CaptureStep
 import com.rubikscan2.vision.CapturedCorner
+import com.rubikscan2.vision.CoordinateMapper
 import com.rubikscan2.vision.HexRig
 import com.rubikscan2.vision.Homography3x3
+import com.rubikscan2.vision.Point2D
 import com.rubikscan2.vision.RhombusSlot
 import com.rubikscan2.vision.YuvSamplerImage
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+
+private data class TapHintState(val imagePoint: Point2D, val expiresAtMs: Long)
 
 @Composable
 fun TwoPhotoScanScreen(
@@ -129,7 +140,7 @@ fun TwoPhotoScanScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Ứng dụng hoàn toàn offline — chỉ đọc màu trực tiếp trên máy và tự động chụp khi bạn giữ đúng khung.",
+                text = "Ứng dụng hoàn toàn offline — tự động nhận diện khối Rubik không cần khung cố định.",
                 color = TextMuted,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
@@ -145,15 +156,24 @@ fun TwoPhotoScanScreen(
         return
     }
 
+    val poseTracker = remember { AutoPoseTracker() }
     val analyzer = remember { AutoCaptureAnalyzer() }
     val executor = remember { Executors.newSingleThreadExecutor() }
+    val tapHintRef = remember { AtomicReference<TapHintState?>(null) }
+
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
     var autoCaptureOn by remember { mutableStateOf(true) }
     var step by remember { mutableStateOf(CaptureStep.PHOTO_1_UFR) }
     var lockProgress by remember { mutableFloatStateOf(0f) }
-    var statusMessage by remember { mutableStateOf("Ảnh 1/2: Hướng đỉnh Trên-Trước-Phải vào khung") }
+    var statusMessage by remember { mutableStateOf("Hướng camera vào góc khối Rubik (hoặc chạm vào khối)") }
     var previewColors by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var detectedRigImg by remember { mutableStateOf<HexRig?>(null) }
+    var sourceImgW by remember { mutableIntStateOf(0) }
+    var sourceImgH by remember { mutableIntStateOf(0) }
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    var tapRingScreen by remember { mutableStateOf<Offset?>(null) }
+    var tapRingTimeMs by remember { mutableLongStateOf(0L) }
     var completedOnce by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
@@ -162,8 +182,31 @@ fun TwoPhotoScanScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Live CameraX Preview + Real-time YUV Auto-Capture Analyzer
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onSizeChanged { viewSize = it }
+            .pointerInput(sourceImgW, sourceImgH, viewSize) {
+                detectTapGestures { offset ->
+                    if (sourceImgW > 0 && sourceImgH > 0 && viewSize.width > 0 && viewSize.height > 0) {
+                        val imgPt = CoordinateMapper.viewToImage(
+                            Point2D(offset.x, offset.y),
+                            sourceImgW.toFloat(),
+                            sourceImgH.toFloat(),
+                            viewSize.width.toFloat(),
+                            viewSize.height.toFloat(),
+                        )
+                        val now = System.currentTimeMillis()
+                        tapHintRef.set(TapHintState(imgPt, now + 2200L))
+                        tapRingScreen = offset
+                        tapRingTimeMs = now
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+            },
+    ) {
+        // Live Unobstructed CameraX Preview + Dynamic Free-Pose Analyzer
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -203,19 +246,28 @@ fun TwoPhotoScanScreen(
                                 vPixelStride = vPlane.pixelStride,
                                 rotationDegrees = imageProxy.imageInfo.rotationDegrees,
                             )
-                            val rig = HexRig.defaultForViewport(
-                                rgbImg.width.toFloat(),
-                                rgbImg.height.toFloat(),
-                                radiusFactor = 0.37f,
-                            )
+
+                            val now = System.currentTimeMillis()
+                            val activeHint = tapHintRef.get()?.takeIf { it.expiresAtMs > now }?.imagePoint
+                            if (activeHint == null) tapHintRef.set(null)
+
+                            val detected = poseTracker.detect(rgbImg, activeHint)
                             analyzer.autoCaptureEnabled = autoCaptureOn
-                            val ev = analyzer.processFrame(rgbImg, rig)
+                            val ev = analyzer.processDynamicFrame(rgbImg, detected)
+
+                            // When Photo 1 locks, reset tracker so it cleanly reacquires flipped Photo 2
+                            if (ev.justLocked && ev.step == CaptureStep.FLIP_COOLDOWN) {
+                                poseTracker.reset()
+                            }
 
                             previewView.post {
+                                sourceImgW = rgbImg.width
+                                sourceImgH = rgbImg.height
                                 step = ev.step
                                 lockProgress = ev.lockProgress
                                 statusMessage = ev.statusMessageVi
                                 previewColors = ev.previewColors
+                                detectedRigImg = ev.detectedRig
                                 if (ev.justLocked) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
@@ -245,100 +297,127 @@ fun TwoPhotoScanScreen(
             },
         )
 
-        // Isometric 3-Face Hexagon Reticle + Vignette + 27 Live Color Dots
+        // Reticle-Free Floating AR Overlay (NO fixed center hexagon, NO dark full-screen vignette!)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val rig = HexRig.defaultForViewport(size.width, size.height, radiusFactor = 0.37f)
+            val imgRig = detectedRigImg
+            if (imgRig != null && sourceImgW > 0 && sourceImgH > 0) {
+                val viewRig = CoordinateMapper.rigImageToView(
+                    imgRig,
+                    sourceImgW.toFloat(),
+                    sourceImgH.toFloat(),
+                    size.width,
+                    size.height,
+                )
 
-            val hexPath = Path().apply {
-                moveTo(rig.outer[0].x, rig.outer[0].y)
-                for (i in 1 until 6) lineTo(rig.outer[i].x, rig.outer[i].y)
-                close()
-            }
-
-            // Translucent dark vignette outside the hexagon
-            val vignettePath = Path().apply {
-                fillType = PathFillType.EvenOdd
-                moveTo(0f, 0f)
-                lineTo(size.width, 0f)
-                lineTo(size.width, size.height)
-                lineTo(0f, size.height)
-                close()
-                addPath(hexPath)
-            }
-            drawPath(vignettePath, Color(0x99020617))
-
-            // Draw 3 rhombus grids & 27 live color preview dots
-            val slots = listOf(RhombusSlot.TOP, RhombusSlot.RIGHT, RhombusSlot.LEFT)
-            slots.forEachIndexed { faceIdx, slot ->
-                val quad = rig.rawQuad(slot)
-                val hom = Homography3x3.fromUnitSquare(quad)
-
-                // Grid lines (3x3)
-                for (k in 1..2) {
-                    val f = k / 3f
-                    val h0 = hom.project(0f, f)
-                    val h1 = hom.project(1f, f)
-                    drawLine(Color(0x80FFFFFF), Offset(h0.x, h0.y), Offset(h1.x, h1.y), strokeWidth = 2f)
-                    val v0 = hom.project(f, 0f)
-                    val v1 = hom.project(f, 1f)
-                    drawLine(Color(0x80FFFFFF), Offset(v0.x, v0.y), Offset(v1.x, v1.y), strokeWidth = 2f)
+                val hexPath = Path().apply {
+                    moveTo(viewRig.outer[0].x, viewRig.outer[0].y)
+                    for (i in 1 until 6) lineTo(viewRig.outer[i].x, viewRig.outer[i].y)
+                    close()
                 }
 
-                // 9 live sampled color dots
-                if (previewColors.size == 27) {
-                    for (r in 0 until 3) {
-                        for (c in 0 until 3) {
-                            val p = hom.project((c + 0.5f) / 3f, (r + 0.5f) / 3f)
-                            val dotColor = Color(previewColors[faceIdx * 9 + r * 3 + c])
-                            drawCircle(Color(0xAA020617), radius = 11f, center = Offset(p.x, p.y))
-                            drawCircle(dotColor, radius = 8f, center = Offset(p.x, p.y))
+                // Draw floating 3x3 grid & 27 live color dots hugging the detected cube
+                val slots = listOf(RhombusSlot.TOP, RhombusSlot.RIGHT, RhombusSlot.LEFT)
+                slots.forEachIndexed { faceIdx, slot ->
+                    val quad = viewRig.rawQuad(slot)
+                    val hom = Homography3x3.fromUnitSquare(quad)
+
+                    for (k in 1..2) {
+                        val f = k / 3f
+                        val h0 = hom.project(0f, f)
+                        val h1 = hom.project(1f, f)
+                        drawLine(Color(0xAAFFFFFF), Offset(h0.x, h0.y), Offset(h1.x, h1.y), strokeWidth = 2f)
+                        val v0 = hom.project(f, 0f)
+                        val v1 = hom.project(f, 1f)
+                        drawLine(Color(0xAAFFFFFF), Offset(v0.x, v0.y), Offset(v1.x, v1.y), strokeWidth = 2f)
+                    }
+
+                    if (previewColors.size == 27) {
+                        for (r in 0 until 3) {
+                            for (c in 0 until 3) {
+                                val p = hom.project((c + 0.5f) / 3f, (r + 0.5f) / 3f)
+                                val dotColor = Color(previewColors[faceIdx * 9 + r * 3 + c])
+                                drawCircle(Color(0xCC020617), radius = 10f, center = Offset(p.x, p.y))
+                                drawCircle(dotColor, radius = 7f, center = Offset(p.x, p.y))
+                            }
                         }
                     }
                 }
-            }
 
-            // Inner Y edges from center to V1, V3, V5
-            for (i in listOf(1, 3, 5)) {
-                drawLine(
-                    color = Color.White,
-                    start = Offset(rig.center.x, rig.center.y),
-                    end = Offset(rig.outer[i].x, rig.outer[i].y),
-                    strokeWidth = 3.5f,
-                )
-            }
+                // Inner Y edges
+                for (i in listOf(1, 3, 5)) {
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(viewRig.center.x, viewRig.center.y),
+                        end = Offset(viewRig.outer[i].x, viewRig.outer[i].y),
+                        strokeWidth = 3.5f,
+                    )
+                }
 
-            // Outer hexagon border
-            val baseBorderColor = when {
-                step == CaptureStep.PHOTO_2_DBL || step == CaptureStep.FLIP_COOLDOWN -> TrophyGold
-                else -> Color.White.copy(alpha = 0.85f)
-            }
-            drawPath(
-                hexPath,
-                color = baseBorderColor,
-                style = Stroke(width = 4.5f, join = StrokeJoin.Round),
-            )
-
-            // Animated Emerald Lock Progress Perimeter (0 -> 100%)
-            if (lockProgress > 0.01f) {
-                val totalEdges = 6f
-                val progressEdges = lockProgress * totalEdges
-                val progPath = Path().apply {
-                    moveTo(rig.outer[0].x, rig.outer[0].y)
-                    var remaining = progressEdges
-                    var edgeIdx = 0
-                    while (remaining > 0f && edgeIdx < 6) {
-                        val a = rig.outer[edgeIdx]
-                        val b = rig.outer[(edgeIdx + 1) % 6]
-                        val frac = remaining.coerceAtMost(1f)
-                        lineTo(a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac)
-                        remaining -= frac
-                        edgeIdx++
-                    }
+                // Outer AR hexagon outline
+                val baseBorder = when {
+                    step == CaptureStep.PHOTO_2_DBL || step == CaptureStep.FLIP_COOLDOWN -> TrophyGold
+                    else -> Color.White.copy(alpha = 0.9f)
                 }
                 drawPath(
-                    progPath,
-                    color = SolvedGreenBright,
-                    style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    hexPath,
+                    color = baseBorder,
+                    style = Stroke(width = 4.5f, join = StrokeJoin.Round),
+                )
+
+                // Animated emerald lock perimeter (0 -> 100%)
+                if (lockProgress > 0.01f) {
+                    val progressEdges = lockProgress * 6f
+                    val progPath = Path().apply {
+                        moveTo(viewRig.outer[0].x, viewRig.outer[0].y)
+                        var rem = progressEdges
+                        var idx = 0
+                        while (rem > 0f && idx < 6) {
+                            val a = viewRig.outer[idx]
+                            val b = viewRig.outer[(idx + 1) % 6]
+                            val frac = rem.coerceAtMost(1f)
+                            lineTo(a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac)
+                            rem -= frac
+                            idx++
+                        }
+                    }
+                    drawPath(
+                        progPath,
+                        color = SolvedGreenBright,
+                        style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                }
+            } else {
+                // Ultra-subtle corner brackets when searching (keeps camera center 100% open)
+                val pad = 34.dp.toPx()
+                val topPad = 140.dp.toPx()
+                val botPad = 155.dp.toPx()
+                val len = 24.dp.toPx()
+                val col = Color.White.copy(alpha = 0.35f)
+                val w = 3f
+                // Top-left
+                drawLine(col, Offset(pad, topPad), Offset(pad + len, topPad), w, StrokeCap.Round)
+                drawLine(col, Offset(pad, topPad), Offset(pad, topPad + len), w, StrokeCap.Round)
+                // Top-right
+                drawLine(col, Offset(size.width - pad, topPad), Offset(size.width - pad - len, topPad), w, StrokeCap.Round)
+                drawLine(col, Offset(size.width - pad, topPad), Offset(size.width - pad, topPad + len), w, StrokeCap.Round)
+                // Bottom-left
+                drawLine(col, Offset(pad, size.height - botPad), Offset(pad + len, size.height - botPad), w, StrokeCap.Round)
+                drawLine(col, Offset(pad, size.height - botPad), Offset(pad, size.height - botPad - len), w, StrokeCap.Round)
+                // Bottom-right
+                drawLine(col, Offset(size.width - pad, size.height - botPad), Offset(size.width - pad - len, size.height - botPad), w, StrokeCap.Round)
+                drawLine(col, Offset(size.width - pad, size.height - botPad), Offset(size.width - pad, size.height - botPad - len), w, StrokeCap.Round)
+            }
+
+            // Brief Tap-to-Lock ring feedback
+            val ringPt = tapRingScreen
+            val age = System.currentTimeMillis() - tapRingTimeMs
+            if (ringPt != null && age in 0..700) {
+                val alpha = (1f - age / 700f).coerceIn(0f, 1f)
+                drawCircle(
+                    color = TrophyGold.copy(alpha = alpha),
+                    radius = 28.dp.toPx() * (0.75f + 0.35f * (age / 700f)),
+                    center = ringPt,
+                    style = Stroke(width = 3f),
                 )
             }
         }
@@ -358,7 +437,7 @@ fun TwoPhotoScanScreen(
             ) {
                 Column {
                     Text("RubikScan2", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("v$appVersion · Tự động chụp 2 góc", color = TextMuted, fontSize = 12.sp)
+                    Text("v$appVersion · Tự động nhận diện 2 góc", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
                 }
 
                 Box {
@@ -387,7 +466,6 @@ fun TwoPhotoScanScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Step Indicators
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -418,11 +496,15 @@ fun TwoPhotoScanScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Surface(
-                color = SurfaceSlate.copy(alpha = 0.92f),
+                color = SurfaceSlate.copy(alpha = 0.90f),
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.border(
                     1.dp,
-                    if (lockProgress > 0.1f) SolvedGreenBright else Color.White.copy(alpha = 0.14f),
+                    when {
+                        lockProgress > 0.1f -> SolvedGreenBright
+                        detectedRigImg != null -> TrophyGold
+                        else -> Color.White.copy(alpha = 0.16f)
+                    },
                     RoundedCornerShape(999.dp),
                 ),
             ) {
@@ -442,7 +524,6 @@ fun TwoPhotoScanScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Flashlight
                 IconButton(
                     onClick = {
                         torchEnabled = !torchEnabled
@@ -460,7 +541,6 @@ fun TwoPhotoScanScreen(
                     )
                 }
 
-                // Auto-Capture toggle
                 IconButton(
                     onClick = { autoCaptureOn = !autoCaptureOn },
                     modifier = Modifier
@@ -482,10 +562,10 @@ fun TwoPhotoScanScreen(
                     )
                 }
 
-                // Manual Shutter Fallback
                 IconButton(
                     onClick = {
                         val ev = analyzer.triggerManualCapture() ?: return@IconButton
+                        poseTracker.reset()
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         step = ev.step
                         statusMessage = ev.statusMessageVi
@@ -498,10 +578,14 @@ fun TwoPhotoScanScreen(
                             onBothCornersCaptured(ev.capturedPhoto1, ev.capturedPhoto2)
                         }
                     },
+                    enabled = detectedRigImg != null,
                     modifier = Modifier
                         .size(66.dp)
-                        .background(SignalRed, CircleShape)
-                        .border(3.dp, Color.White, CircleShape),
+                        .background(
+                            if (detectedRigImg != null) SignalRed else SignalRed.copy(alpha = 0.45f),
+                            CircleShape,
+                        )
+                        .border(3.dp, Color.White.copy(alpha = if (detectedRigImg != null) 1f else 0.4f), CircleShape),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CameraAlt,
@@ -511,14 +595,16 @@ fun TwoPhotoScanScreen(
                     )
                 }
 
-                // Reset Scan
                 IconButton(
                     onClick = {
+                        poseTracker.reset()
                         analyzer.reset()
+                        tapHintRef.set(null)
+                        detectedRigImg = null
                         completedOnce = false
                         step = CaptureStep.PHOTO_1_UFR
                         lockProgress = 0f
-                        statusMessage = "Ảnh 1/2: Hướng đỉnh Trên-Trước-Phải vào khung"
+                        statusMessage = "Hướng camera vào góc khối Rubik (hoặc chạm vào khối)"
                     },
                     modifier = Modifier
                         .size(50.dp)

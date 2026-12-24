@@ -2,6 +2,17 @@
 
 Mọi thay đổi đáng chú ý của **RubikScan2** được ghi theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-24
+### Added
+- Tự động tìm và bám khối Rubik tự do không cần khung định vị cố định (`AutoPoseTracker` thuần Kotlin, quét đa tỉ lệ & tinh chỉnh coarse-to-fine).
+- Lưới AR nổi bám sát trực tiếp theo vị trí, kích thước và góc nghiêng của khối Rubik kèm 27 chấm màu trực tiếp và thanh tiến độ khóa khung.
+- Hỗ trợ **Tap-to-Lock**: chạm trực tiếp vào khối Rubik trên màn hình camera để gợi ý khóa nhanh khi phông nền phức tạp.
+- Giao diện `CubePoseDetector` mở để sẵn sàng cắm thêm mô hình AI Keypoint TFLite ở bản sau.
+
+### Changed
+- Bỏ khung lục giác cố định và lớp phủ tối giữa màn hình camera để góc nhìn sáng, thoáng hoàn toàn.
+- Chuẩn hóa ánh xạ tọa độ `CoordinateMapper` khớp chính xác với chế độ hiển thị `FILL_CENTER` của CameraX.
+
 ## [1.0.0] - 2026-12-24
 ### Added
 - Quét khối Rubik 3×3 chỉ bằng **2 ảnh tự động chụp** từ 2 góc đối diện (`UFR` và `DBL`) với CameraX và khung ngắm lục giác đẳng cự.
