@@ -2,6 +2,20 @@
 
 Mọi thay đổi đáng chú ý của **RubikScan2** được ghi theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-24
+### Changed
+- Chuyển đổi hoàn toàn sang **trình quét phẳng có hướng dẫn 6 mặt (`F → R → B → L → U → D`)** với `SixFaceScanScreen`, `SixFaceCaptureAnalyzer`, `SquareGridSampler` và `SixFaceReconstructor` để tăng mạnh độ chính xác nhận diện màu thực tế so với chế độ chụp 2 góc nghiêng.
+- Khung ngắm vuông 3×3 khóa chính xác theo tọa độ pixel CameraX `FILL_CENTER` (`SquareGridSampler.boxFromViewSquare`), lớp phủ làm tối `EvenOdd` sắc nét, 9 chấm màu trực tiếp và viền khóa màu ngọc lục bảo chạy hiệu ứng `PathMeasure`.
+
+### Added
+- **4 huy hiệu tâm mặt lân cận** quanh khung vuông (dùng màu tâm đã quét thực tế, dự phòng màu chuẩn WCA) giúp xoay khối Rubik đúng hướng ở từng bước.
+- **Dải 6 ô xem trước thu nhỏ (`F R B L U D`)** hiển thị lưới 3×3 màu đã chụp; chạm trực tiếp vào bất kỳ mặt nào để chụp lại riêng mặt đó.
+- **Nút chụp thủ công luôn sẵn sàng** (bên cạnh đèn flash, bật/tắt tự động chụp, hoàn tác bước trước và đặt lại phiên quét) để xử lý linh hoạt trong điều kiện ánh sáng gắt.
+- **Tự cứu xoay mặt & sửa xoay 1 chạm:** `SixFaceReconstructor` tự thử cứu xoay đơn mặt 90°/180°/270° trên `D`/`U`/`B` trước khi chạy auto-repair đổi chỗ 2 ô chi phí thấp nhất; màn hình xác nhận `CubeVerifyScreen` bổ sung nút **"Xoay mặt 90°"** cho từng mặt được chọn.
+
+### Removed
+- Gỡ bỏ các tệp quét 2 ảnh góc cũ (`TwoPhotoScanScreen`, `AutoPoseTracker`, `CubePoseDetector`, `AutoCaptureAnalyzer`, `TwoPhotoReconstructor` và các bộ test tương ứng) cùng các hàm Homography/rhombus không còn dùng.
+
 ## [1.1.0] - 2026-12-24
 ### Added
 - Tự động tìm và bám khối Rubik tự do không cần khung định vị cố định (`AutoPoseTracker` thuần Kotlin, quét đa tỉ lệ & tinh chỉnh coarse-to-fine).

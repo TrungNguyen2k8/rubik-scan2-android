@@ -1,15 +1,16 @@
-# RubikScan2 — Android 2-Photo Rubik's Cube Scanner & Optimal Solver
+# RubikScan2 — Android 6-Face Flat Guided Rubik's Cube Scanner & Optimal Solver
 
-Ứng dụng Android (Kotlin + Jetpack Compose + CameraX) cho phép **tự động chụp 2 ảnh từ 2 góc đối diện** của khối Rubik 3×3 (`UFR` và `DBL`), nhận dạng offline cả Rubik không viền (*stickerless*), và đưa ra **lời giải tối ưu ≤ 21 bước HTM** bằng **Kociemba Two-Phase (`cs0x7f/min2phase`)**.
+Ứng dụng Android (Kotlin + Jetpack Compose + CameraX) hướng dẫn **quét phẳng tuần tự 6 mặt** của khối Rubik 3×3 (`F → R → B → L → U → D`), nhận dạng offline cả Rubik không viền (*stickerless*), và đưa ra **lời giải tối ưu ≤ 21 bước HTM** bằng **Kociemba Two-Phase (`cs0x7f/min2phase`)**.
 
 ## Tải APK mới nhất
 - Mở trang [GitHub Releases](https://github.com/TrungNguyen2k8/rubik-scan2-android/releases/latest) để tải file `RubikScan2-vX.Y.Z.apk` mới nhất.
 - Các bản sau sẽ **tự kiểm tra cập nhật ngay trong ứng dụng**, xác thực mã kiểm tra **SHA-256** và cài đè trực tiếp không mất dữ liệu.
 
 ## Tính năng chính
-- **Tự động nhận diện & bám khối không cần khung cố định (`v1.1.0`):** `AutoPoseTracker` thuần Kotlin tự tìm vị trí, kích thước và góc nghiêng khối Rubik (`U·F·R` → `D·B·L`), vẽ lưới AR bám sát khối, hỗ trợ **Tap-to-Lock** chạm trực tiếp vào khối khi nền rối, kèm 4 điều kiện khóa khung và **cổng chống chụp trùng góc 1**.
-- **Nhận dạng màu bền vững (Pure Kotlin CV):** Biến đổi Homography 3×3 (không cần OpenCV `.so`), loại 15% điểm lóa sáng & bóng viền, phân loại **CIELAB (ΔE2000)** + **Min-Cost Balanced Flow** ép chính xác 9 ô/màu theo 6 tâm.
-- **Tự khớp xoay & tự sửa lỗi:** Tự thử cả 3 phép xoay 120° quanh đỉnh `DBL`, kiểm định **6 bất biến toán học nhóm Rubik**, tự hiệu chỉnh cặp ô nhiễu ánh sáng có chi phí thấp nhất.
+- **Quét phẳng có hướng dẫn 6 mặt (`v2.0.0`):** Khung vuông 3×3 khóa pixel chính xác với `FILL_CENTER` của CameraX, kèm 9 chấm màu trực tiếp, hiệu ứng viền khóa ngọc lục bảo, **4 huy hiệu tâm mặt lân cận** để xoay đúng hướng, và **dải 6 ảnh thu nhỏ (`F R B L U D`)** cho phép chạm để chụp lại từng mặt.
+- **Điều khiển linh hoạt & lấy nét bền vững:** Hỗ trợ tự động chụp (khóa 3 điều kiện + chống chụp trùng mặt + hợp nhất trung vị đa khung), **nút chụp thủ công luôn bật**, đèn flash, hoàn tác và đặt lại.
+- **Nhận dạng màu bền vững (Pure Kotlin CV):** Lấy mẫu lưới 5×5 vùng trung tâm 42% mỗi ô, loại bỏ 20% điểm lóa sáng & 15% bóng viền, phân loại **CIELAB (ΔE2000)** + **Min-Cost Balanced Flow** ép chính xác 9 ô/màu theo 6 tâm.
+- **Tự cứu xoay & tự sửa lỗi 1 chạm:** Tự thử cứu xoay đơn mặt 90°/180°/270° (`D`/`U`/`B`), kiểm định **6 bất biến toán học nhóm Rubik**, tự hiệu chỉnh cặp ô nhiễu ánh sáng chi phí thấp nhất, và hỗ trợ nút **"Xoay mặt 90°"** trực tiếp trên màn hình xác nhận.
 - **Giải offline & Hướng dẫn 3D:** `min2phase` chạy nền trên `Dispatchers.Default`, hiển thị khối 3D tương tác (Compose Canvas, mũi tên chỉ hướng, giải thích tiếng Việt), hỗ trợ tốc độ từ `0.6 TPS` (Chậm) đến `16.98 TPS` (Tốc độ tay kỷ lục).
 
 ## Phát hành phiên bản mới (Tag SemVer)

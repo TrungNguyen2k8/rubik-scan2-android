@@ -39,40 +39,63 @@ class YuvSamplerImage(
     private val vPixelStride: Int,
     private val rotationDegrees: Int,
 ) : RgbImage {
-    private val rotated90or270 = rotationDegrees == 90 || rotationDegrees == 270
+    private val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+    private val rotated90or270 = normalizedRotation == 90 || normalizedRotation == 270
     override val width: Int = if (rotated90or270) rawHeight else rawWidth
     override val height: Int = if (rotated90or270) rawWidth else rawHeight
 
     override fun getPixelRgb(x: Int, y: Int): Int {
+        if (rawWidth <= 0 || rawHeight <= 0 || width <= 0 || height <= 0) {
+            return 0xFF000000.toInt()
+        }
+        if (yBytes.isEmpty()) {
+            return 0xFF000000.toInt()
+        }
+
         val cx = x.coerceIn(0, width - 1)
         val cy = y.coerceIn(0, height - 1)
 
-        val sx: Int
-        val sy: Int
-        when (rotationDegrees) {
+        val rawSx: Int
+        val rawSy: Int
+        when (normalizedRotation) {
             90 -> {
-                sx = cy
-                sy = rawHeight - 1 - cx
+                rawSx = cy
+                rawSy = rawHeight - 1 - cx
             }
             180 -> {
-                sx = rawWidth - 1 - cx
-                sy = rawHeight - 1 - cy
+                rawSx = rawWidth - 1 - cx
+                rawSy = rawHeight - 1 - cy
             }
             270 -> {
-                sx = rawWidth - 1 - cy
-                sy = cx
+                rawSx = rawWidth - 1 - cy
+                rawSy = cx
             }
             else -> {
-                sx = cx
-                sy = cy
+                rawSx = cx
+                rawSy = cy
             }
         }
 
-        val yVal = yBytes[sy * yRowStride + sx].toInt() and 0xFF
+        val sx = rawSx.coerceIn(0, rawWidth - 1)
+        val sy = rawSy.coerceIn(0, rawHeight - 1)
+
+        val yIdx = (sy * yRowStride + sx).coerceIn(0, yBytes.lastIndex)
+        val yVal = yBytes[yIdx].toInt() and 0xFF
+
         val uvX = sx ushr 1
         val uvY = sy ushr 1
-        val uVal = (uBytes[uvY * uRowStride + uvX * uPixelStride].toInt() and 0xFF) - 128
-        val vVal = (vBytes[uvY * vRowStride + uvX * vPixelStride].toInt() and 0xFF) - 128
+        val uVal = if (uBytes.isNotEmpty()) {
+            val uIdx = (uvY * uRowStride + uvX * uPixelStride).coerceIn(0, uBytes.lastIndex)
+            (uBytes[uIdx].toInt() and 0xFF) - 128
+        } else {
+            0
+        }
+        val vVal = if (vBytes.isNotEmpty()) {
+            val vIdx = (uvY * vRowStride + uvX * vPixelStride).coerceIn(0, vBytes.lastIndex)
+            (vBytes[vIdx].toInt() and 0xFF) - 128
+        } else {
+            0
+        }
 
         val r = (yVal + 1.402f * vVal).toInt().coerceIn(0, 255)
         val g = (yVal - 0.344136f * uVal - 0.714136f * vVal).toInt().coerceIn(0, 255)

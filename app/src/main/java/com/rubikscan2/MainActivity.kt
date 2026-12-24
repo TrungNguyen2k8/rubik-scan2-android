@@ -9,7 +9,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.rubikscan2.ui.camera.TwoPhotoScanScreen
+import com.rubikscan2.ui.camera.SixFaceScanScreen
 import com.rubikscan2.ui.review.CubeVerifyScreen
 import com.rubikscan2.ui.solve.SolvePlayerScreen
 import com.rubikscan2.ui.theme.RubikScanTheme
@@ -41,11 +41,11 @@ class MainActivity : ComponentActivity() {
                 }
 
                 when (val s = screen) {
-                    AppScreen.Scan -> TwoPhotoScanScreen(
+                    AppScreen.Scan -> SixFaceScanScreen(
                         hasUpdateAvailable = availableUpdate != null,
                         appVersion = BuildConfig.VERSION_NAME,
                         onOpenUpdateCheck = viewModel::checkUpdatesManually,
-                        onBothCornersCaptured = viewModel::onBothCornersCaptured,
+                        onSixFacesCaptured = viewModel::onSixFacesCaptured,
                     )
 
                     is AppScreen.Verify -> CubeVerifyScreen(
@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
                         isSolving = isSolving,
                         solveError = solveError,
                         onStickerEdited = viewModel::onStickerEdited,
+                        onRotateFaceCw = viewModel::onRotateFaceCw,
                         onSolve = viewModel::solveCurrentCube,
                         onRescan = viewModel::returnToScan,
                     )

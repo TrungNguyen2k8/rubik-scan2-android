@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -53,6 +54,7 @@ import com.rubikscan2.ui.theme.BgObsidian
 import com.rubikscan2.ui.theme.SignalRed
 import com.rubikscan2.ui.theme.SolvedGreen
 import com.rubikscan2.ui.theme.SolvedGreenBright
+import com.rubikscan2.ui.theme.SurfaceElevated
 import com.rubikscan2.ui.theme.SurfaceSlate
 import com.rubikscan2.ui.theme.TextMuted
 import com.rubikscan2.ui.theme.TrophyGold
@@ -66,11 +68,13 @@ fun CubeVerifyScreen(
     isSolving: Boolean,
     solveError: String?,
     onStickerEdited: (index: Int, newFaceChar: Char) -> Unit,
+    onRotateFaceCw: (Face) -> Unit = {},
     onSolve: () -> Unit,
     onRescan: () -> Unit,
 ) {
     var selectedStickerIdx by remember { mutableIntStateOf(-1) }
     val centers = remember { setOf(4, 13, 22, 31, 40, 49) }
+    val selectedFace = if (selectedStickerIdx in 0..53) Face.ORDERED[selectedStickerIdx / 9] else null
 
     val previewCube = remember(faceletString) {
         runCatching { CubeEngine.fromFaceletString(faceletString) }
@@ -95,7 +99,7 @@ fun CubeVerifyScreen(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Chạm 1 ô ngoài tâm nếu cần sửa màu, sau đó bấm Giải tối ưu.",
+            text = "Chạm 1 ô để sửa màu hoặc xoay mặt 90°, sau đó bấm Giải tối ưu.",
             color = TextMuted,
             fontSize = 12.sp,
         )
@@ -188,20 +192,65 @@ fun CubeVerifyScreen(
                 .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            FaceNetRow(listOf(null, Face.U, null, null), faceletString, selectedStickerIdx, centers, autoRepairedIndices + lowConfidenceIndices) {
+            FaceNetRow(listOf(null, Face.U, null, null), faceletString, selectedStickerIdx, autoRepairedIndices + lowConfidenceIndices) {
                 selectedStickerIdx = it
             }
             Spacer(Modifier.height(6.dp))
-            FaceNetRow(listOf(Face.L, Face.F, Face.R, Face.B), faceletString, selectedStickerIdx, centers, autoRepairedIndices + lowConfidenceIndices) {
+            FaceNetRow(listOf(Face.L, Face.F, Face.R, Face.B), faceletString, selectedStickerIdx, autoRepairedIndices + lowConfidenceIndices) {
                 selectedStickerIdx = it
             }
             Spacer(Modifier.height(6.dp))
-            FaceNetRow(listOf(null, Face.D, null, null), faceletString, selectedStickerIdx, centers, autoRepairedIndices + lowConfidenceIndices) {
+            FaceNetRow(listOf(null, Face.D, null, null), faceletString, selectedStickerIdx, autoRepairedIndices + lowConfidenceIndices) {
                 selectedStickerIdx = it
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+
+        // Compact single-face 90° CW rotation control for selected face
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selectedFace != null) {
+                Surface(
+                    color = SurfaceElevated,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .border(1.dp, TrophyGold.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                        .clickable { onRotateFaceCw(selectedFace) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.RotateRight,
+                            contentDescription = "Xoay mặt 90° theo chiều kim đồng hồ",
+                            tint = TrophyGold,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Xoay mặt ${selectedFace.labelVi} 90°",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "Chạm 1 ô để sửa màu hoặc xoay mặt 90°",
+                    color = TextMuted,
+                    fontSize = 11.sp,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
 
         // Quick 6-color Palette Editor
         Row(
@@ -265,7 +314,6 @@ private fun FaceNetRow(
     faces: List<Face?>,
     facelets: String,
     selectedIdx: Int,
-    centers: Set<Int>,
     flagged: Set<Int>,
     onSelect: (Int) -> Unit,
 ) {
@@ -290,7 +338,6 @@ private fun FaceNetRow(
                                 val sticker = StickerColor.forFace(Face.fromChar(faceChar))
                                 val isSel = idx == selectedIdx
                                 val isFlag = idx in flagged
-                                val isCenter = idx in centers
 
                                 Box(
                                     modifier = Modifier
@@ -307,7 +354,7 @@ private fun FaceNetRow(
                                             },
                                             shape = RoundedCornerShape(4.dp),
                                         )
-                                        .clickable(enabled = !isCenter) { onSelect(idx) },
+                                        .clickable { onSelect(idx) },
                                 )
                             }
                         }

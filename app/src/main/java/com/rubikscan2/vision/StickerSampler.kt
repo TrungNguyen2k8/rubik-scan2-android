@@ -1,6 +1,5 @@
 package com.rubikscan2.vision
 
-import com.rubikscan2.core.Face
 import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -113,105 +112,6 @@ data class SampledPatch(
 
 object StickerSampler {
     /**
-     * Samples the 9 stickers of a single face quad using projective homography.
-     * Takes a 5x5 grid inside the central 40% of each sticker, discards top 15% glare & bottom 15% shadow,
-     * and computes median RGB + CIELAB + intra-patch color spread.
-     */
-    fun sampleFace(image: RgbImage, quad: FaceQuad): List<SampledPatch> {
-        val h = Homography3x3.fromUnitSquare(quad)
-        val patches = ArrayList<SampledPatch>(9)
-        val sampleRs = IntArray(25)
-        val sampleGs = IntArray(25)
-        val sampleBs = IntArray(25)
-        val sampleLums = DoubleArray(25)
-
-        for (row in 0 until 3) {
-            for (col in 0 until 3) {
-                var n = 0
-                for (sy in 0 until 5) {
-                    val v = (row + 0.30f + sy * 0.10f) / 3f
-                    for (sx in 0 until 5) {
-                        val u = (col + 0.30f + sx * 0.10f) / 3f
-                        val p = h.project(u, v)
-                        val rgb = image.getPixelRgb(p.x.toInt(), p.y.toInt())
-                        val r = (rgb shr 16) and 0xFF
-                        val g = (rgb shr 8) and 0xFF
-                        val b = rgb and 0xFF
-                        sampleRs[n] = r
-                        sampleGs[n] = g
-                        sampleBs[n] = b
-                        sampleLums[n] = 0.299 * r + 0.587 * g + 0.114 * b
-                        n++
-                    }
-                }
-
-                // Trim top 15% brightest (specular glare) and bottom 15% darkest (shadow/bevel)
-                val indices = (0 until n).sortedBy { sampleLums[it] }
-                val lo = 4
-                val hi = n - 4 // keep 17 middle samples
-                val keptRs = IntArray(hi - lo) { sampleRs[indices[lo + it]] }.also { it.sort() }
-                val keptGs = IntArray(hi - lo) { sampleGs[indices[lo + it]] }.also { it.sort() }
-                val keptBs = IntArray(hi - lo) { sampleBs[indices[lo + it]] }.also { it.sort() }
-                val mid = (hi - lo) / 2
-                val medR = keptRs[mid]
-                val medG = keptGs[mid]
-                val medB = keptBs[mid]
-                val medRgb = (0xFF shl 24) or (medR shl 16) or (medG shl 8) or medB
-                val medLab = ColorSpace.rgbToLab(medRgb)
-
-                // Compute mean color spread relative to median
-                var spreadSum = 0.0
-                for (k in lo until hi) {
-                    val idx = indices[k]
-                    val dr = (sampleRs[idx] - medR).toDouble()
-                    val dg = (sampleGs[idx] - medG).toDouble()
-                    val db = (sampleBs[idx] - medB).toDouble()
-                    spreadSum += sqrt(dr * dr + dg * dg + db * db)
-                }
-                val variance = (spreadSum / (hi - lo)).toFloat()
-                patches.add(SampledPatch(medRgb, medLab, variance))
-            }
-        }
-        return patches
-    }
-
-    /** Computes lightweight gradient sharpness score inside the hexagon region. */
-    fun estimateSharpness(image: RgbImage, rig: HexRig): Float {
-        val c = rig.center
-        val r = abs(rig.center.y - rig.outer[0].y) * 0.65f
-        val x0 = (c.x - r).toInt().coerceAtLeast(1)
-        val x1 = (c.x + r).toInt().coerceAtMost(image.width - 2)
-        val y0 = (c.y - r).toInt().coerceAtLeast(1)
-        val y1 = (c.y + r).toInt().coerceAtMost(image.height - 2)
-        if (x1 <= x0 || y1 <= y0) return 0f
-
-        val step = ((x1 - x0) / 20).coerceAtLeast(2)
-        var sum = 0.0
-        var count = 0
-        var y = y0
-        while (y < y1) {
-            var x = x0
-            while (x < x1) {
-                val p0 = lum(image.getPixelRgb(x, y))
-                val px = lum(image.getPixelRgb(x + 1, y))
-                val py = lum(image.getPixelRgb(x, y + 1))
-                sum += abs(px - p0) + abs(py - p0)
-                count++
-                x += step
-            }
-            y += step
-        }
-        return if (count == 0) 0f else (sum / count).toFloat()
-    }
-
-    private fun lum(rgb: Int): Int {
-        val r = (rgb shr 16) and 0xFF
-        val g = (rgb shr 8) and 0xFF
-        val b = rgb and 0xFF
-        return (r * 299 + g * 587 + b * 114) / 1000
-    }
-
-    /**
      * Multi-frame temporal median fusion to cancel sensor noise and 50Hz indoor LED flicker.
      */
     fun medianFuse(frames: List<List<SampledPatch>>): List<SampledPatch> {
@@ -225,67 +125,6 @@ object StickerSampler {
             val mid = frames.size / 2
             val rgb = (0xFF shl 24) or (rs[mid] shl 16) or (gs[mid] shl 8) or bs[mid]
             SampledPatch(rgb, ColorSpace.rgbToLab(rgb), vs[mid])
-        }
-    }
-
-    /**
-     * Maps raw rhombus patches (TOP, RIGHT, LEFT) from a Photo 2 image directly into Kociemba (D, B, L)
-     * faces by resampling using the exact rotated homography quads.
-     */
-    fun samplePhoto1(image: RgbImage, rig: HexRig): Map<Face, List<SampledPatch>> = mapOf(
-        Face.U to sampleFace(image, rig.photo1FaceQuad(Face.U)),
-        Face.R to sampleFace(image, rig.photo1FaceQuad(Face.R)),
-        Face.F to sampleFace(image, rig.photo1FaceQuad(Face.F)),
-    )
-
-    fun samplePhoto2(image: RgbImage, rig: HexRig, rot: Int): Map<Face, List<SampledPatch>> = mapOf(
-        Face.D to sampleFace(image, rig.photo2FaceQuad(Face.D, rot)),
-        Face.B to sampleFace(image, rig.photo2FaceQuad(Face.B, rot)),
-        Face.L to sampleFace(image, rig.photo2FaceQuad(Face.L, rot)),
-    )
-
-    /**
-     * Remaps a cached 27-patch raw rhombus capture (captured in Photo 2 slot order) into
-     * Kociemba-oriented D, B, L faces for a given cyclic 120° rotation without needing the Bitmap!
-     */
-    fun remapCachedRhombusToPhoto2Faces(rawTop: List<SampledPatch>, rawRight: List<SampledPatch>, rawLeft: List<SampledPatch>, rot: Int): Map<Face, List<SampledPatch>> {
-        // Rotate 3x3 face sticker grid cleanly to match each physical 120° rotation around DBL
-        fun rotateCCW90(g: List<SampledPatch>): List<SampledPatch> = List(9) { i ->
-            val r = i / 3; val c = i % 3
-            g[c * 3 + (2 - r)]
-        }
-        fun rotateCW90(g: List<SampledPatch>): List<SampledPatch> = List(9) { i ->
-            val r = i / 3; val c = i % 3
-            g[(2 - c) * 3 + r]
-        }
-        fun rotate180(g: List<SampledPatch>): List<SampledPatch> = g.reversed()
-
-        // Verify exact grid orientations matching HexGeometry.photo2FaceQuad:
-        // rawTOP: TL=V5, TR=V0, BR=C, BL=V1 (Wait! rawQuad(TOP) is (V0,V1,C,V5) -> rotated CW90 gives (V5,V0,V1,C) = D!)
-        // rawRIGHT: (C,V1,V2,V3) -> 180° gives (V2,V3,C,V1) = B!
-        // rawLEFT: (V5,C,V3,V4) -> rotate180 gives (V3,V4,V5,C) = L!
-        // When rot=0: TOP->D, RIGHT->B, LEFT->L
-        // When rot=1 (+120° CW shift of labels): RIGHT->D, LEFT->B, TOP->L
-        // When rot=2 (+240° CW shift): LEFT->D, TOP->B, RIGHT->L
-        return when (((rot % 3) + 3) % 3) {
-            // rot = 0: D=TOP (V5,V0,V1,C), B=RIGHT (V2,V3,C,V1), L=LEFT (V3,V4,V5,C)
-            0 -> mapOf(
-                Face.D to rotateCW90(rawTop),
-                Face.B to rotate180(rawRight),
-                Face.L to rotate180(rawLeft),
-            )
-            // rot = 1: D=RIGHT (V1,V2,V3,C), B=LEFT (V4,V5,C,V3), L=TOP (V5,V0,V1,C)
-            1 -> mapOf(
-                Face.D to rotateCCW90(rawRight),
-                Face.B to rotateCW90(rawLeft),
-                Face.L to rotateCW90(rawTop),
-            )
-            // rot = 2: D=LEFT (V3,V4,V5,C), B=TOP (V0,V1,C,V5), L=RIGHT (V1,V2,V3,C)
-            else -> mapOf(
-                Face.D to rotate180(rawLeft),
-                Face.B to rawTop,
-                Face.L to rotateCCW90(rawRight),
-            )
         }
     }
 }

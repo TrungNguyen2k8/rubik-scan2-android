@@ -26,3 +26,40 @@
 - `CubePoseDetector` interface + pure-Kotlin `AutoPoseTracker` (coarse-to-fine vividness/grid/Y-seam/outer-silhouette scorer + EMA smoothing + Tap-to-Lock).
 - `AutoCaptureAnalyzer.processDynamicFrame(image, detectedPose)` adds pose stability check (`centerDist < 0.045*r`, `|Δr| < 0.045*r`, `|Δθ| < 4°`).
 - `TwoPhotoScanScreen`: NO fixed center hexagon, NO dark full-screen vignette; floating AR wireframe hugs detected cube + Tap-to-Lock focus ring.
+
+## v2.0.0 Contract (6-Face Flat Guided Scanner — BREAKING UX)
+- **Scan Order (`SixFaceCaptureAnalyzer.SCAN_ORDER`)**: `listOf(Face.F, Face.R, Face.B, Face.L, Face.U, Face.D)`
+- **Version**: `v2.0.0` (`versionName="2.0.0"`, `versionCode=20000`).
+
+### `com.rubikscan2.vision`
+- `data class SquareBox(val left: Float, val top: Float, val size: Float)` (in `SquareGridSampler.kt`).
+- `object SquareGridSampler`:
+  - `fun sample3x3(image: RgbImage, box: SquareBox): List<SampledPatch>` (5x5 central 42% per cell, trims top 20% glare & bottom 15% shadow, returns 9 patches row-major `0..8`).
+  - `fun estimateSharpness(image: RgbImage, box: SquareBox): Float`
+  - `fun rotateFaceCw90(face: List<SampledPatch>): List<SampledPatch>`
+  - `fun rotateFaceCharsCw90(facelets: String, face: Face): String` (rotates 9 chars of `face` CW 90° inside 54-char `URFDLB` string).
+  - `fun boxFromViewSquare(viewW: Float, viewH: Float, imgW: Float, imgH: Float, sideFraction: Float = 0.64f): SquareBox` (exact `FILL_CENTER` mapping via `CoordinateMapper.viewToImage`).
+- `data class FaceGuideSpec(val face: Face, val stepNumber: Int, val titleVi: String, val turnHintVi: String, val topEdgeRef: Face, val bottomEdgeRef: Face, val leftEdgeRef: Face, val rightEdgeRef: Face)`
+  - `F` (1/6): top=`U`, bottom=`D`, left=`L`, right=`R` | `"Giữ mặt TRƯỚC thẳng vào khung vuông"`
+  - `R` (2/6): top=`U`, bottom=`D`, left=`F`, right=`B` | `"Xoay ngang sang TRÁI 90° để lộ mặt PHẢI"`
+  - `B` (3/6): top=`U`, bottom=`D`, left=`R`, right=`L` | `"Tiếp tục xoay ngang sang TRÁI 90° (mặt SAU)"`
+  - `L` (4/6): top=`U`, bottom=`D`, left=`B`, right=`F` | `"Tiếp tục xoay ngang sang TRÁI 90° (mặt TRÁI)"`
+  - `U` (5/6): top=`B`, bottom=`F`, left=`L`, right=`R` | `"Quay về mặt TRƯỚC, rồi nghiêng mặt TRÊN xuống"`
+  - `D` (6/6): top=`F`, bottom=`B`, left=`L`, right=`R` | `"Lật ngược lên để mặt DƯỚI hướng vào camera"`
+- `data class SixFaceFrameEvaluation(val currentFace: Face, val guide: FaceGuideSpec, val capturedFaces: Map<Face, List<SampledPatch>>, val lockProgress: Float, val statusMessageVi: String, val livePreviewColors: List<Int>, val isComplete: Boolean, val justCapturedFace: Face?)`
+- `class SixFaceCaptureAnalyzer(requiredStableFrames: Int = 5, cooldownFrames: Int = 6, maxMedianVariance: Float = 18.0f, minSharpness: Float = 2.2f, maxFrameDeltaE: Double = 4.8, minCenterDistinctDeltaE: Double = 18.0)`:
+  - `companion object { val SCAN_ORDER: List<Face> }`
+  - `var autoCaptureEnabled: Boolean = true`
+  - `fun processFrame(image: RgbImage, box: SquareBox): SixFaceFrameEvaluation`
+  - `fun triggerManualCapture(): SixFaceFrameEvaluation?`
+  - `fun retakeFace(face: Face)`
+  - `fun stepBack()`
+  - `fun reset()`
+  - `fun currentGuide(): FaceGuideSpec`
+- `object SixFaceReconstructor`:
+  - `fun reconstruct(captured: Map<Face, List<SampledPatch>>): ReconstructedCube` (runs `LabColorClassifier` + `CubeValidator`; if invalid tries single-face rotation rescue on `D`/`U`/`B` 90°/180°/270° AND 2-swap Auto-Repair prioritizing `badIndices`).
+- Note: Keep `ReconstructedCube` class (defined in `SixFaceReconstructor.kt` if `TwoPhotoReconstructor.kt` is deleted — check so no duplicate!).
+
+### `com.rubikscan2.ui`
+- `SixFaceScanScreen(hasUpdateAvailable: Boolean, appVersion: String, onOpenUpdateCheck: () -> Unit, onSixFacesCaptured: (Map<Face, List<SampledPatch>>) -> Unit)`
+- `CubeVerifyScreen`: add `onRotateFaceCw: (Face) -> Unit` parameter + `"Xoay mặt 90°"` chip/button when a sticker/face is selected.

@@ -10,3 +10,7 @@
 [T8] DONE | files: vision/{HexGeometry,CubePoseDetector,AutoPoseTracker,AutoCaptureAnalyzer}.kt,AutoPoseTrackerTest.kt | verify: PASS (16/16 tests) | note: BFS blob + chroma filter + smooth seam/enclosure scorer (gt=0.986)
 [T9] DONE | files: ui/camera/TwoPhotoScanScreen.kt | verify: PASS | note: Reticle-free AR floating wireframe + Tap-to-Lock
 [T10] DONE | files: CHANGELOG.md,README.md | verify: PASS (lintDebug + signed APK 1.64 MB) | note: Tagging & releasing v1.1.0 on GitHub
+[T11] DONE | files: vision/{RgbImage,SquareGridSampler,SixFaceCaptureAnalyzer,SixFaceReconstructor}.kt,SixFaceVisionPipelineTest.kt | verify: PASS (8/8 vision tests) | note: Hardened YUV, FILL_CENTER 3x3, rescue + sorted badIndices auto-repair
+[T12] DONE | files: ui/camera/SixFaceScanScreen.kt,ui/review/CubeVerifyScreen.kt | verify: PASS (0 warnings) | note: Flat 3x3 reticle, edge guides, retake strip, CameraX dispose fix, rotate 90°
+[T13] DONE | files: MainActivity.kt,MainViewModel.kt,HexGeometry.kt,StickerSampler.kt,CHANGELOG.md,README.md (-7 2-photo files) | verify: PASS (17/17 tests, lintDebug 0 err, APK 1.66 MB) | note: Integrated v2.0.0
+[T14] DONE | files: read-only audit | verify: PASS (QA APPROVED in #16) | note: Zero P0/P1 defects, zero secrets staged

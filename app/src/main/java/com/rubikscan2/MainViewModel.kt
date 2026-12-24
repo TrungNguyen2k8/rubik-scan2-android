@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.rubikscan2.core.CubeEngine
 import com.rubikscan2.core.CubeState
 import com.rubikscan2.core.CubeValidator
+import com.rubikscan2.core.Face
 import com.rubikscan2.core.ValidationResult
 import com.rubikscan2.solver.KociembaSolverService
 import com.rubikscan2.solver.SolveOutput
@@ -14,9 +15,10 @@ import com.rubikscan2.updater.ApkUpdateInstaller
 import com.rubikscan2.updater.DownloadState
 import com.rubikscan2.updater.GithubUpdateChecker
 import com.rubikscan2.updater.UpdateInfo
-import com.rubikscan2.vision.CapturedCorner
 import com.rubikscan2.vision.ReconstructedCube
-import com.rubikscan2.vision.TwoPhotoReconstructor
+import com.rubikscan2.vision.SampledPatch
+import com.rubikscan2.vision.SixFaceReconstructor
+import com.rubikscan2.vision.SquareGridSampler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,8 +72,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         checkUpdatesIfDue(force = false)
     }
 
-    fun onBothCornersCaptured(photo1: CapturedCorner, photo2: CapturedCorner) {
-        val recon: ReconstructedCube = TwoPhotoReconstructor.reconstruct(photo1, photo2)
+    fun onSixFacesCaptured(captured: Map<Face, List<SampledPatch>>) {
+        val recon: ReconstructedCube = SixFaceReconstructor.reconstruct(captured)
         _solveError.value = null
         _screen.value = AppScreen.Verify(
             faceletString = recon.faceletString,
@@ -87,6 +89,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val chars = current.faceletString.toCharArray()
         chars[index] = newFaceChar
         val updated = chars.concatToString()
+        _solveError.value = null
+        _screen.value = current.copy(
+            faceletString = updated,
+            validation = CubeValidator.validate(updated),
+        )
+    }
+
+    fun onRotateFaceCw(face: Face) {
+        val current = _screen.value as? AppScreen.Verify ?: return
+        val updated = SquareGridSampler.rotateFaceCharsCw90(current.faceletString, face)
         _solveError.value = null
         _screen.value = current.copy(
             faceletString = updated,
