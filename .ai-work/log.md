@@ -14,3 +14,7 @@
 [T12] DONE | files: ui/camera/SixFaceScanScreen.kt,ui/review/CubeVerifyScreen.kt | verify: PASS (0 warnings) | note: Flat 3x3 reticle, edge guides, retake strip, CameraX dispose fix, rotate 90°
 [T13] DONE | files: MainActivity.kt,MainViewModel.kt,HexGeometry.kt,StickerSampler.kt,CHANGELOG.md,README.md (-7 2-photo files) | verify: PASS (17/17 tests, lintDebug 0 err, APK 1.66 MB) | note: Integrated v2.0.0
 [T14] DONE | files: read-only audit | verify: PASS (QA APPROVED in #16) | note: Zero P0/P1 defects, zero secrets staged
+[T15] DONE | files: vision/SixFaceCaptureAnalyzer.kt,SixFaceVisionPipelineTest.kt | verify: PASS (9/9 vision tests) | note: Manual-only + 5-frame median fusion + scene reset + dup warning + double-tap guard
+[T16] DONE | files: ui/camera/SixFaceScanScreen.kt,ui/solve/SolvePlayerScreen.kt | verify: PASS (compileDebugKotlin up-to-date after T15) | note: Manual 3-btn dock, header flash, CameraX cleanup preserved, 7-col All-Moves grid
+[T17] DONE | files: CHANGELOG.md,README.md,.github/workflows/ci.yml | verify: PASS (18/18 tests, lintDebug 0 err, signed APK 1.66 MB V2 CN=RubikScan2) | note: Docs/CI label updated, release APK verified SHA-256 05D78FEC72...
+[T18] DONE | files: read-only audit | verify: PASS (QA APPROVED in #36) | note: Caught P1 debug-signed env var mismatch in #30, verified release cert fix in #35

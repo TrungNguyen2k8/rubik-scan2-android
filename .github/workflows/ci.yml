@@ -31,7 +31,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run Unit Tests (Core, Solver, 2-Photo CV, Updater)
+      - name: Run Unit Tests (Core, Solver, 6-Face CV, Updater)
         run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Run Android Lint

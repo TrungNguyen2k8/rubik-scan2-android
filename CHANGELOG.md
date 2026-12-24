@@ -2,6 +2,12 @@
 
 Mọi thay đổi đáng chú ý của **RubikScan2** được ghi theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-24
+### Changed
+- Bỏ hoàn toàn tính năng tự động chụp trên `SixFaceScanScreen` / `SixFaceCaptureAnalyzer`, chuyển sang **chụp thủ công hoàn toàn** (giữ bộ đệm trượt 5 khung hình hợp nhất trung vị để khử lóa/nhiễu, reset bộ đệm khi đổi mặt, chống bấm đúp cùng một khung, cảnh báo không chặn khi màu tâm trùng mặt đã chụp).
+- Chuyển nút đèn Flash lên góc trên bên phải cạnh nút kiểm tra cập nhật; thanh điều khiển dưới cùng gọn gàng, cân đối 3 nút (`Hoàn tác` — `Chụp thủ công 68dp` — `Đặt lại`).
+- Bỏ thẻ hướng dẫn chi tiết từng bước (`descriptionVi`) và dải vuốt ngang trên `SolvePlayerScreen`; thay bằng **lưới 7 cột hiển thị toàn bộ các nước đi cùng lúc** (tối đa 3 hàng cho ≤ 21 bước, không cần vuốt qua vuốt lại, chạm bất kỳ ô nào để nhảy đến bước đó).
+
 ## [2.0.0] - 2026-12-24
 ### Changed
 - Chuyển đổi hoàn toàn sang **trình quét phẳng có hướng dẫn 6 mặt (`F → R → B → L → U → D`)** với `SixFaceScanScreen`, `SixFaceCaptureAnalyzer`, `SquareGridSampler` và `SixFaceReconstructor` để tăng mạnh độ chính xác nhận diện màu thực tế so với chế độ chụp 2 góc nghiêng.

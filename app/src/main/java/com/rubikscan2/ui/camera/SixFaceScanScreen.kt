@@ -10,8 +10,6 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FlashOff
@@ -52,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,9 +63,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
@@ -157,7 +151,7 @@ fun SixFaceScanScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Ứng dụng hoàn toàn offline — đưa từng mặt phẳng 3×3 vào khung vuông để tự động nhận diện.",
+                text = "Ứng dụng hoàn toàn offline — đưa từng mặt phẳng 3×3 vào khung vuông rồi bấm nút chụp.",
                 color = TextMuted,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
@@ -183,21 +177,14 @@ fun SixFaceScanScreen(
     val imageAnalysisRef = remember { AtomicReference<ImageAnalysis?>(null) }
     val isDisposed = remember { AtomicBoolean(false) }
     var torchEnabled by remember { mutableStateOf(false) }
-    var autoCaptureOn by remember { mutableStateOf(true) }
 
     var guide by remember { mutableStateOf(analyzer.currentGuide()) }
     var currentFace by remember { mutableStateOf(guide.face) }
     var capturedFaces by remember { mutableStateOf<Map<Face, List<SampledPatch>>>(emptyMap()) }
-    var lockProgress by remember { mutableFloatStateOf(0f) }
-    var statusMessage by remember { mutableStateOf("Căn chỉnh mặt TRƯỚC vào khung 3×3") }
+    var isDuplicateWarning by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf("Căn chỉnh mặt TRƯỚC vào khung 3×3 rồi bấm chụp") }
     var livePreviewColors by remember { mutableStateOf<List<Int>>(emptyList()) }
     var completedOnce by remember { mutableStateOf(false) }
-
-    val animatedLockProgress by animateFloatAsState(
-        targetValue = lockProgress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 120),
-        label = "sixFaceLockProgress",
-    )
 
     DisposableEffect(Unit) {
         onDispose {
@@ -286,20 +273,13 @@ fun SixFaceScanScreen(
                             val capturedSnapshot = ev.capturedFaces.toMap()
 
                             previewView.post {
+                                if (isDisposed.get()) return@post
                                 currentFace = ev.currentFace
                                 guide = ev.guide
                                 capturedFaces = capturedSnapshot
-                                lockProgress = ev.lockProgress
                                 statusMessage = ev.statusMessageVi
                                 livePreviewColors = ev.livePreviewColors
-
-                                if (ev.justCapturedFace != null) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                }
-                                if (ev.isComplete && !completedOnce && capturedSnapshot.size == 6) {
-                                    completedOnce = true
-                                    onSixFacesCaptured(capturedSnapshot)
-                                }
+                                isDuplicateWarning = ev.isDuplicateCenterWarning
                             }
                         } finally {
                             imageProxy.close()
@@ -376,12 +356,8 @@ fun SixFaceScanScreen(
             }
 
             // Outer rounded square frame
-            val baseBorderColor = when {
-                animatedLockProgress > 0.05f -> Color.White.copy(alpha = 0.55f)
-                else -> Color.White.copy(alpha = 0.88f)
-            }
             drawRoundRect(
-                color = baseBorderColor,
+                color = Color.White.copy(alpha = 0.88f),
                 topLeft = Offset(left, top),
                 size = Size(side, side),
                 cornerRadius = CornerRadius(cornerRadius, cornerRadius),
@@ -391,7 +367,7 @@ fun SixFaceScanScreen(
             // Crisp corner accents
             val bracketLen = 22.dp.toPx()
             val bracketW = 4.dp.toPx()
-            val bracketColor = if (animatedLockProgress > 0.05f) SolvedGreenBright else TrophyGold
+            val bracketColor = TrophyGold
             // Top-left
             drawLine(bracketColor, Offset(left, top + cornerRadius), Offset(left, top + cornerRadius + bracketLen), bracketW, StrokeCap.Round)
             drawLine(bracketColor, Offset(left + cornerRadius, top), Offset(left + cornerRadius + bracketLen, top), bracketW, StrokeCap.Round)
@@ -404,31 +380,6 @@ fun SixFaceScanScreen(
             // Bottom-right
             drawLine(bracketColor, Offset(left + side, top + side - cornerRadius), Offset(left + side, top + side - cornerRadius - bracketLen), bracketW, StrokeCap.Round)
             drawLine(bracketColor, Offset(left + side - cornerRadius, top + side), Offset(left + side - cornerRadius - bracketLen, top + side), bracketW, StrokeCap.Round)
-
-            // Animated emerald-green lock progress perimeter (0 -> 100%)
-            if (animatedLockProgress > 0.005f) {
-                val framePath = Path().apply {
-                    addRoundRect(
-                        RoundRect(
-                            rect = squareRect,
-                            cornerRadius = CornerRadius(cornerRadius, cornerRadius),
-                        ),
-                    )
-                }
-                val pathMeasure = PathMeasure().apply { setPath(framePath, forceClosed = true) }
-                val progressPath = Path()
-                pathMeasure.getSegment(
-                    startDistance = 0f,
-                    stopDistance = pathMeasure.length * animatedLockProgress,
-                    destination = progressPath,
-                    startWithMoveTo = true,
-                )
-                drawPath(
-                    path = progressPath,
-                    color = SolvedGreenBright,
-                    style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-            }
         }
 
         // 4 Adjacent-Edge Reference Color Badges outside the square
@@ -540,32 +491,53 @@ fun SixFaceScanScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "v$appVersion · Quét phẳng 6 mặt",
+                        text = "v$appVersion · Quét thủ công 6 mặt",
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 12.sp,
                     )
                 }
 
-                Box {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(
-                        onClick = onOpenUpdateCheck,
+                        onClick = {
+                            torchEnabled = !torchEnabled
+                            cameraRef?.cameraControl?.enableTorch(torchEnabled)
+                        },
                         modifier = Modifier
                             .background(SurfaceSlate.copy(alpha = 0.88f), CircleShape)
                             .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.SystemUpdate,
-                            contentDescription = "Kiểm tra cập nhật",
-                            tint = if (hasUpdateAvailable) TrophyGold else TextPrimary,
+                            imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                            contentDescription = if (torchEnabled) "Tắt đèn Flash" else "Bật đèn Flash",
+                            tint = if (torchEnabled) TrophyGold else TextPrimary,
                         )
                     }
-                    if (hasUpdateAvailable) {
-                        Box(
+
+                    Box {
+                        IconButton(
+                            onClick = onOpenUpdateCheck,
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(11.dp)
-                                .background(SignalRed, CircleShape),
-                        )
+                                .background(SurfaceSlate.copy(alpha = 0.88f), CircleShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = "Kiểm tra cập nhật",
+                                tint = if (hasUpdateAvailable) TrophyGold else TextPrimary,
+                            )
+                        }
+                        if (hasUpdateAvailable) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(11.dp)
+                                    .background(SignalRed, CircleShape),
+                            )
+                        }
                     }
                 }
             }
@@ -598,7 +570,7 @@ fun SixFaceScanScreen(
                     guide = newGuide
                     currentFace = newGuide.face
                     capturedFaces = capturedFaces - face
-                    lockProgress = 0f
+                    isDuplicateWarning = false
                     statusMessage = "Đang quét lại mặt ${face.labelVi} (${face.char})"
                 },
             )
@@ -611,7 +583,7 @@ fun SixFaceScanScreen(
                 modifier = Modifier.border(
                     1.dp,
                     when {
-                        animatedLockProgress > 0.08f -> SolvedGreenBright
+                        isDuplicateWarning -> TrophyGold
                         capturedFaces.size == 6 -> SolvedGreenBright
                         else -> Color.White.copy(alpha = 0.16f)
                     },
@@ -631,57 +603,41 @@ fun SixFaceScanScreen(
 
             Spacer(Modifier.height(12.dp))
 
+            val hasCapturedAny = capturedFaces.isNotEmpty()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Flash toggle
+                // Back / Undo button (Left)
                 IconButton(
+                    enabled = hasCapturedAny,
                     onClick = {
-                        torchEnabled = !torchEnabled
-                        cameraRef?.cameraControl?.enableTorch(torchEnabled)
-                    },
-                    modifier = Modifier
-                        .size(46.dp)
-                        .background(SurfaceSlate.copy(alpha = 0.9f), CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape),
-                ) {
-                    Icon(
-                        imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                        contentDescription = if (torchEnabled) "Tắt đèn Flash" else "Bật đèn Flash",
-                        tint = if (torchEnabled) TrophyGold else TextPrimary,
-                    )
-                }
-
-                // Auto-Capture ON/OFF toggle
-                IconButton(
-                    onClick = {
-                        autoCaptureOn = !autoCaptureOn
-                        synchronized(analyzerLock) {
-                            analyzer.autoCaptureEnabled = autoCaptureOn
+                        val removedFace = SixFaceCaptureAnalyzer.SCAN_ORDER.lastOrNull { it in capturedFaces }
+                        val newGuide = synchronized(analyzerLock) {
+                            analyzer.stepBack()
+                            analyzer.currentGuide()
                         }
+                        completedOnce = false
+                        guide = newGuide
+                        currentFace = newGuide.face
+                        capturedFaces = if (removedFace != null) capturedFaces - removedFace else capturedFaces
+                        isDuplicateWarning = false
+                        statusMessage = "Quay lại mặt ${newGuide.face.labelVi} (${newGuide.face.char})"
                     },
                     modifier = Modifier
-                        .size(46.dp)
-                        .background(
-                            if (autoCaptureOn) SolvedGreenBright.copy(alpha = 0.25f) else SurfaceSlate.copy(alpha = 0.9f),
-                            CircleShape,
-                        )
-                        .border(
-                            1.dp,
-                            if (autoCaptureOn) SolvedGreenBright else Color.White.copy(alpha = 0.15f),
-                            CircleShape,
-                        ),
+                        .size(48.dp)
+                        .background(SurfaceSlate.copy(alpha = if (hasCapturedAny) 0.9f else 0.45f), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = if (hasCapturedAny) 0.15f else 0.08f), CircleShape),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = if (autoCaptureOn) "Tắt tự động chụp" else "Bật tự động chụp",
-                        tint = if (autoCaptureOn) SolvedGreenBright else TextMuted,
+                        imageVector = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "Quay lại mặt trước",
+                        tint = if (hasCapturedAny) TextPrimary else TextMuted.copy(alpha = 0.45f),
                     )
                 }
 
-                // ALWAYS-enabled prominent Manual Shutter button
+                // Prominent Manual Shutter button (Dead-center)
                 IconButton(
                     onClick = {
                         val ev = synchronized(analyzerLock) {
@@ -692,16 +648,16 @@ fun SixFaceScanScreen(
                         currentFace = ev.currentFace
                         guide = ev.guide
                         capturedFaces = capturedSnapshot
-                        lockProgress = ev.lockProgress
                         statusMessage = ev.statusMessageVi
                         livePreviewColors = ev.livePreviewColors
+                        isDuplicateWarning = false
                         if (ev.isComplete && !completedOnce && capturedSnapshot.size == 6) {
                             completedOnce = true
                             onSixFacesCaptured(capturedSnapshot)
                         }
                     },
                     modifier = Modifier
-                        .size(66.dp)
+                        .size(68.dp)
                         .background(SignalRed, CircleShape)
                         .border(3.dp, Color.White, CircleShape),
                 ) {
@@ -709,38 +665,13 @@ fun SixFaceScanScreen(
                         imageVector = Icons.Rounded.CameraAlt,
                         contentDescription = "Chụp thủ công",
                         tint = Color.White,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(30.dp),
                     )
                 }
 
-                // Back / Undo button
+                // Reset button (Right)
                 IconButton(
-                    onClick = {
-                        val newGuide = synchronized(analyzerLock) {
-                            analyzer.stepBack()
-                            analyzer.currentGuide()
-                        }
-                        completedOnce = false
-                        guide = newGuide
-                        currentFace = newGuide.face
-                        capturedFaces = capturedFaces - newGuide.face
-                        lockProgress = 0f
-                        statusMessage = "Quay lại mặt ${newGuide.face.labelVi} (${newGuide.face.char})"
-                    },
-                    modifier = Modifier
-                        .size(46.dp)
-                        .background(SurfaceSlate.copy(alpha = 0.9f), CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = "Quay lại mặt trước",
-                        tint = TextPrimary,
-                    )
-                }
-
-                // Reset button
-                IconButton(
+                    enabled = hasCapturedAny,
                     onClick = {
                         val freshGuide = synchronized(analyzerLock) {
                             analyzer.reset()
@@ -750,19 +681,19 @@ fun SixFaceScanScreen(
                         guide = freshGuide
                         currentFace = freshGuide.face
                         capturedFaces = emptyMap()
-                        lockProgress = 0f
+                        isDuplicateWarning = false
                         livePreviewColors = emptyList()
                         statusMessage = "Đã đặt lại — căn chỉnh mặt ${freshGuide.face.labelVi}"
                     },
                     modifier = Modifier
-                        .size(46.dp)
-                        .background(SurfaceSlate.copy(alpha = 0.9f), CircleShape)
-                        .border(1.dp, Color.White.copy(alpha = 0.15f), CircleShape),
+                        .size(48.dp)
+                        .background(SurfaceSlate.copy(alpha = if (hasCapturedAny) 0.9f else 0.45f), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = if (hasCapturedAny) 0.15f else 0.08f), CircleShape),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Quét lại từ đầu",
-                        tint = TextPrimary,
+                        tint = if (hasCapturedAny) TextPrimary else TextMuted.copy(alpha = 0.45f),
                     )
                 }
             }

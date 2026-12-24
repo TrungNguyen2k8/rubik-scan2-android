@@ -63,3 +63,27 @@
 ### `com.rubikscan2.ui`
 - `SixFaceScanScreen(hasUpdateAvailable: Boolean, appVersion: String, onOpenUpdateCheck: () -> Unit, onSixFacesCaptured: (Map<Face, List<SampledPatch>>) -> Unit)`
 - `CubeVerifyScreen`: add `onRotateFaceCw: (Face) -> Unit` parameter + `"Xoay mặt 90°"` chip/button when a sticker/face is selected.
+
+## v2.1.0 Delta (Manual-Only Capture & Full Moves Grid)
+- **Version**: `v2.1.0` (`versionName="2.1.0"`, `versionCode=20100`).
+- **Breaking behavioral change**: Auto-capture removed completely; manual shutter capture only (with rolling 5-frame median fusion).
+
+### `com.rubikscan2.vision.SixFaceCaptureAnalyzer`
+- `data class SixFaceFrameEvaluation(val currentFace: Face, val guide: FaceGuideSpec, val capturedFaces: Map<Face, List<SampledPatch>>, val statusMessageVi: String, val livePreviewColors: List<Int>, val isDuplicateCenterWarning: Boolean, val isComplete: Boolean, val justCapturedFace: Face?)`
+- `class SixFaceCaptureAnalyzer(private val fusionWindowSize: Int = 5, private val minCenterDistinctDeltaE: Double = 18.0, private val bufferResetDeltaE: Double = 12.0)`:
+  - NO auto-capture (`processFrame` NEVER commits a face; `justCapturedFace` is always `null` in `processFrame`).
+  - NO `autoCaptureEnabled`, NO `lockProgress`, NO `cooldownRemaining`, NO `requiredStableFrames`.
+  - Rolling buffer `recentFrames` (max `fusionWindowSize = 5`): if the incoming frame's mean ΔE2000 from `recentFrames.last()` exceeds `bufferResetDeltaE` (12.0), clear `recentFrames` first so frames from a previous face never contaminate the median; then append `sample`.
+  - Non-blocking `isDuplicateCenterWarning`: `true` if `capturedFaces.values.any { ColorSpace.deltaE2000(sample[4].lab, it[4].lab) < minCenterDistinctDeltaE }`. Still allows `triggerManualCapture()`!
+  - `triggerManualCapture(): SixFaceFrameEvaluation?`: returns `null` if `isComplete()` or `latestSample == null`. Otherwise fuses `if (recentFrames.size >= 2) StickerSampler.medianFuse(recentFrames.toList()) else latestSample!!`, saves `capturedFaces[face] = fused`, clears `recentFrames` AND sets `latestSample = null` (prevents accidental double-tap on identical frozen frame before next 30fps frame arrives), and returns evaluation with `justCapturedFace = face`.
+  - Keeps `SCAN_ORDER`, `FaceGuideSpec`, `retakeFace(face)`, `stepBack()`, `reset()`, `currentGuide()`.
+
+### `com.rubikscan2.ui.camera.SixFaceScanScreen`
+- Manual-only camera HUD (NO `autoCaptureOn`, NO `AutoAwesome` toggle, NO `lockProgress`/`animatedLockProgress`/`PathMeasure` emerald lock border).
+- Flash toggle moved to top-right header next to Update icon so bottom control bar is a dead-center symmetric 3-button dock: `[Undo]` — `[68.dp SignalRed Shutter]` — `[Reset]`.
+- Keeps 3×3 flat reticle, 9 live preview dots, 4 `EdgeRefBadge`s, `FaceThumbnailStrip` (tappable retake), haptic on manual capture, and `DisposableEffect` CameraX leak fix (`isDisposed`, `clearAnalyzer()`, `unbindAll()`, `executor.shutdown()`).
+
+### `com.rubikscan2.ui.solve.SolvePlayerScreen`
+- Remove `"Active Move Explanation Card"` (`descriptionVi`, drag hints) and remove `horizontalScroll` move ribbon.
+- Replace with a non-scrolling full-visibility **All-Moves Grid Card** (`moves.chunked(7)`, padded with `Spacer(Modifier.weight(1f))` on the last row so all columns align evenly, displaying ALL ≤ 21 moves in ≤ 3 compact rows with zero horizontal scrolling).
+- Keep `Cube3DCanvas`, step counter badge, Transport Controls, and Speed Presets (`Chậm`, `Vừa`, `Nhanh`, `16.98 TPS`).

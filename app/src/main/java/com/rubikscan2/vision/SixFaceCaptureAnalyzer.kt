@@ -17,41 +17,33 @@ data class SixFaceFrameEvaluation(
     val currentFace: Face,
     val guide: FaceGuideSpec,
     val capturedFaces: Map<Face, List<SampledPatch>>,
-    val lockProgress: Float,
     val statusMessageVi: String,
     val livePreviewColors: List<Int>,
+    val isDuplicateCenterWarning: Boolean,
     val isComplete: Boolean,
     val justCapturedFace: Face?,
 )
 
 /**
- * Sequential 6-face flat guided capture state machine (F -> R -> B -> L -> U -> D).
+ * Sequential 6-face flat guided manual capture state machine (F -> R -> B -> L -> U -> D).
  * Features:
- * - Anti-duplicate center guard (rejects holding an already-captured face)
- * - 3-signal quality lock (median intra-patch variance, sharpness, frame stability)
- * - Temporal median fusion across stable frames
- * - Per-face retake and step-back controls
+ * - Manual shutter capture only (no frame-triggered commits)
+ * - Rolling temporal median fusion across recent frames with scene-change buffer reset
+ * - Non-blocking duplicate-center warning
+ * - Per-face retake, step-back, and session reset controls
  */
 class SixFaceCaptureAnalyzer(
-    private val requiredStableFrames: Int = 5,
-    private val cooldownFrames: Int = 6,
-    private val maxMedianVariance: Float = 18.0f,
-    private val minSharpness: Float = 2.2f,
-    private val maxFrameDeltaE: Double = 4.8,
+    private val fusionWindowSize: Int = 5,
     private val minCenterDistinctDeltaE: Double = 18.0,
+    private val bufferResetDeltaE: Double = 12.0,
 ) {
     private val capturedFaces = LinkedHashMap<Face, List<SampledPatch>>(6)
-    private var stableCount = 0
-    private var cooldownRemaining = 0
-    private val recentFrames = ArrayDeque<List<SampledPatch>>(5)
-    private var previousFrame: List<SampledPatch>? = null
+    private val maxBufferSize = fusionWindowSize.coerceAtLeast(1)
+    private val recentFrames = ArrayDeque<List<SampledPatch>>(maxBufferSize)
     private var latestSample: List<SampledPatch>? = null
-
-    var autoCaptureEnabled: Boolean = true
 
     fun processFrame(image: RgbImage, box: SquareBox): SixFaceFrameEvaluation {
         val sample = SquareGridSampler.sample3x3(image, box)
-        val sharpness = SquareGridSampler.estimateSharpness(image, box)
         latestSample = sample
         val previewColors = sample.map { it.rgb }
 
@@ -61,101 +53,63 @@ class SixFaceCaptureAnalyzer(
                 currentFace = doneFace,
                 guide = GUIDE_MAP.getValue(doneFace),
                 capturedFaces = capturedFaces.toMap(),
-                lockProgress = 1f,
                 statusMessageVi = "Đã quét đủ 6 mặt! Đang tái tạo khối Rubik...",
                 livePreviewColors = previewColors,
+                isDuplicateCenterWarning = false,
                 isComplete = true,
                 justCapturedFace = null,
             )
         }
 
+        if (recentFrames.isNotEmpty()) {
+            val prev = recentFrames.last()
+            val meanDeltaE = (0 until 9).sumOf { idx ->
+                ColorSpace.deltaE2000(sample[idx].lab, prev[idx].lab)
+            } / 9.0
+            if (meanDeltaE > bufferResetDeltaE) {
+                recentFrames.clear()
+            }
+        }
+        while (recentFrames.size >= maxBufferSize) {
+            recentFrames.removeFirst()
+        }
+        recentFrames.addLast(sample)
+
         val current = currentFace()
         val guide = GUIDE_MAP.getValue(current)
 
-        if (cooldownRemaining > 0) {
-            cooldownRemaining--
-            return SixFaceFrameEvaluation(
-                currentFace = current,
-                guide = guide,
-                capturedFaces = capturedFaces.toMap(),
-                lockProgress = 0f,
-                statusMessageVi = guide.turnHintVi,
-                livePreviewColors = previewColors,
-                isComplete = false,
-                justCapturedFace = null,
-            )
+        val isDuplicateCenterWarning = capturedFaces.values.any { prevPatches ->
+            ColorSpace.deltaE2000(sample[4].lab, prevPatches[4].lab) < minCenterDistinctDeltaE
         }
 
-        // Anti-duplicate center guard: current center must differ from all previously captured centers
-        val centerLab = sample[4].lab
-        val centerDistinct = capturedFaces.values.all { prevPatches ->
-            ColorSpace.deltaE2000(centerLab, prevPatches[4].lab) >= minCenterDistinctDeltaE
-        }
-
-        // Median intra-patch variance gate
-        val sortedVars = sample.map { it.intraVariance }.sorted()
-        val medianVar = sortedVars[sortedVars.size / 2]
-        val alignedLowVar = medianVar <= maxMedianVariance
-
-        // Sharpness gate
-        val sharpEnough = sharpness >= minSharpness
-
-        // Temporal stability gate
-        val prev = previousFrame
-        val stableNow = if (prev != null && prev.size == 9) {
-            val avgDe = (0 until 9).sumOf { ColorSpace.deltaE2000(sample[it].lab, prev[it].lab) } / 9.0
-            avgDe < maxFrameDeltaE
+        val message = if (isDuplicateCenterWarning) {
+            "Trùng màu tâm mặt đã chụp — kiểm tra lại hoặc vẫn bấm chụp"
         } else {
-            false
-        }
-        previousFrame = sample
-
-        val basePass = centerDistinct && alignedLowVar && sharpEnough
-        if (basePass && stableNow) {
-            stableCount++
-            if (recentFrames.size >= 5) recentFrames.removeFirst()
-            recentFrames.addLast(sample)
-        } else if (basePass) {
-            stableCount = 1
-            recentFrames.clear()
-            recentFrames.addLast(sample)
-        } else {
-            stableCount = 0
-            recentFrames.clear()
-        }
-
-        val lockProgress = (stableCount.toFloat() / requiredStableFrames.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-
-        if (autoCaptureEnabled && stableCount >= requiredStableFrames && recentFrames.isNotEmpty()) {
-            val fused = StickerSampler.medianFuse(recentFrames.toList())
-            return commitCapture(current, fused, previewColors)
-        }
-
-        val message = when {
-            !centerDistinct -> "Mặt này đã được quét — ${guide.turnHintVi}"
-            !alignedLowVar -> "Căn chỉnh 9 ô màu khớp khung vuông"
-            !sharpEnough -> "Ảnh đang mờ — giữ ổn định để lấy nét"
-            stableCount > 0 -> "Giữ yên tay... ${(lockProgress * 100).toInt()}%"
-            else -> guide.turnHintVi
+            "Căn khung 3×3 và bấm nút chụp (${guide.face.char})"
         }
 
         return SixFaceFrameEvaluation(
             currentFace = current,
             guide = guide,
             capturedFaces = capturedFaces.toMap(),
-            lockProgress = lockProgress,
             statusMessageVi = message,
             livePreviewColors = previewColors,
+            isDuplicateCenterWarning = isDuplicateCenterWarning,
             isComplete = false,
             justCapturedFace = null,
         )
     }
 
-    /** Manual shutter trigger for harsh lighting or when auto-capture is paused. */
+    /** Manual shutter trigger using rolling median fusion across buffered frames. */
     fun triggerManualCapture(): SixFaceFrameEvaluation? {
         if (isComplete()) return null
         val sample = latestSample ?: return null
-        return commitCapture(currentFace(), sample, sample.map { it.rgb })
+        val fused = if (recentFrames.size >= 2) {
+            StickerSampler.medianFuse(recentFrames.toList())
+        } else {
+            sample
+        }
+        return commitCapture(currentFace(), fused)
     }
 
     /** Clears [face] so it can be scanned again while keeping other captured faces intact. */
@@ -185,22 +139,16 @@ class SixFaceCaptureAnalyzer(
     private fun isComplete(): Boolean = capturedFaces.size == SCAN_ORDER.size
 
     private fun resetTransientState() {
-        stableCount = 0
-        cooldownRemaining = 0
         recentFrames.clear()
-        previousFrame = null
+        latestSample = null
     }
 
     private fun commitCapture(
         face: Face,
         patches: List<SampledPatch>,
-        previewColors: List<Int>,
     ): SixFaceFrameEvaluation {
         capturedFaces[face] = patches
-        stableCount = 0
-        recentFrames.clear()
-        previousFrame = null
-        cooldownRemaining = cooldownFrames
+        resetTransientState()
 
         val complete = isComplete()
         val nextFace = currentFace()
@@ -215,9 +163,9 @@ class SixFaceCaptureAnalyzer(
             currentFace = nextFace,
             guide = nextGuide,
             capturedFaces = capturedFaces.toMap(),
-            lockProgress = 1f,
             statusMessageVi = statusMsg,
-            livePreviewColors = previewColors,
+            livePreviewColors = patches.map { it.rgb },
+            isDuplicateCenterWarning = false,
             isComplete = complete,
             justCapturedFace = face,
         )

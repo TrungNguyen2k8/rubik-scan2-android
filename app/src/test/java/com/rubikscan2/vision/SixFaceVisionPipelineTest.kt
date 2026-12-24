@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -237,8 +238,34 @@ class SixFaceVisionPipelineTest {
         assertEquals(base, rot360)
     }
 
+    private fun injectCellOutlier(
+        source: ArrayRgbImage,
+        box: SquareBox,
+        row: Int,
+        col: Int,
+        outlierRgb: Int,
+    ): ArrayRgbImage {
+        val pixels = IntArray(source.width * source.height)
+        for (y in 0 until source.height) {
+            for (x in 0 until source.width) {
+                pixels[y * source.width + x] = source.getPixelRgb(x, y)
+            }
+        }
+        val cellSize = box.size / 3f
+        val x0 = (box.left + col * cellSize + cellSize * 0.10f).toInt().coerceIn(0, source.width - 1)
+        val x1 = (box.left + (col + 1) * cellSize - cellSize * 0.10f).toInt().coerceIn(0, source.width)
+        val y0 = (box.top + row * cellSize + cellSize * 0.10f).toInt().coerceIn(0, source.height - 1)
+        val y1 = (box.top + (row + 1) * cellSize - cellSize * 0.10f).toInt().coerceIn(0, source.height)
+        for (y in y0 until y1) {
+            for (x in x0 until x1) {
+                pixels[y * source.width + x] = outlierRgb
+            }
+        }
+        return ArrayRgbImage(source.width, source.height, pixels)
+    }
+
     @Test
-    fun fullSixFaceAutoCaptureReconstructsAndSolvesEndToEnd() = runTest {
+    fun fullSixFaceManualCaptureWithMedianFusionReconstructsAndSolvesEndToEnd() = runTest {
         val solver = KociembaSolverService()
         solver.preload()
         val box = SquareBox(60f, 60f, 180f)
@@ -258,27 +285,42 @@ class SixFaceVisionPipelineTest {
         )
 
         val analyzer = SixFaceCaptureAnalyzer(
-            requiredStableFrames = 4,
-            cooldownFrames = 2,
-            minSharpness = 1.0f,
+            fusionWindowSize = 5,
+            minCenterDistinctDeltaE = 18.0,
+            bufferResetDeltaE = 12.0,
         )
 
         var lastEval: SixFaceFrameEvaluation? = null
-        for (face in SixFaceCaptureAnalyzer.SCAN_ORDER) {
+        for ((faceIndex, face) in SixFaceCaptureAnalyzer.SCAN_ORDER.withIndex()) {
             assertEquals(face, analyzer.currentGuide().face)
-            val img = renderFlatFace(cube, face, box, brightnessByFace.getValue(face), rng, includeGlare = true)
+            val cleanImg = renderFlatFace(cube, face, box, brightnessByFace.getValue(face), rng, includeGlare = true)
+            // Single-sticker full-cell glare outlier: keeps mean ΔE across 9 stickers < bufferResetDeltaE (12.0)
+            // while severely corrupting that one patch so only rolling median fusion restores it.
+            val outlierRgb = if (face == Face.U) 0xFF121212.toInt() else 0xFFFFFFFF.toInt()
+            val outlierImg = injectCellOutlier(cleanImg, box, row = 0, col = 0, outlierRgb = outlierRgb)
 
-            // Wait through any cooldown frames + lock on stable frames
-            var captured = false
-            for (attempt in 0 until 12) {
-                val ev = analyzer.processFrame(img, box)
-                lastEval = ev
-                if (ev.justCapturedFace == face) {
-                    captured = true
-                    break
+            if (faceIndex == 0) {
+                // Verify processFrame NEVER auto-captures even after 15 steady frames.
+                repeat(15) {
+                    val ev = analyzer.processFrame(cleanImg, box)
+                    assertNull("processFrame must never auto-capture", ev.justCapturedFace)
+                    assertTrue(ev.capturedFaces.isEmpty())
                 }
             }
-            assertTrue("Expected face $face to auto-capture", captured)
+
+            // Feed 5-frame window with 1 outlier frame inside the window.
+            val windowFrames = listOf(cleanImg, cleanImg, outlierImg, cleanImg, cleanImg)
+            for (frame in windowFrames) {
+                val ev = analyzer.processFrame(frame, box)
+                assertNull("processFrame must never auto-capture for face $face", ev.justCapturedFace)
+                assertFalse(ev.statusMessageVi.contains("tự động", ignoreCase = true))
+            }
+
+            val capturedEval = analyzer.triggerManualCapture()
+            assertNotNull("Expected manual capture to succeed for face $face", capturedEval)
+            assertEquals(face, capturedEval!!.justCapturedFace)
+            assertNull("Immediate double-tap must return null", analyzer.triggerManualCapture())
+            lastEval = capturedEval
         }
 
         assertNotNull(lastEval)
@@ -296,48 +338,45 @@ class SixFaceVisionPipelineTest {
     }
 
     @Test
-    fun antiDuplicateCenterGuardRetakeFaceAndStepBackWork() {
+    fun duplicateCenterWarningIsNonBlockingAndRetakeStepBackWork() {
         val box = SquareBox(60f, 60f, 180f)
         val rng = Random(11)
         val cube = CubeEngine.applyAlgorithm(CubeEngine.createSolvedCube(), "F R U' L2 D B'")
         val analyzer = SixFaceCaptureAnalyzer(
-            requiredStableFrames = 3,
-            cooldownFrames = 2,
-            minSharpness = 1.0f,
+            fusionWindowSize = 5,
+            minCenterDistinctDeltaE = 18.0,
+            bufferResetDeltaE = 12.0,
         )
 
         val imgF = renderFlatFace(cube, Face.F, box, 1.0, rng)
         val imgR = renderFlatFace(cube, Face.R, box, 1.0, rng)
         val imgB = renderFlatFace(cube, Face.B, box, 1.0, rng)
 
-        // Capture F
-        var evF: SixFaceFrameEvaluation? = null
-        repeat(6) {
-            val ev = analyzer.processFrame(imgF, box)
-            if (ev.justCapturedFace == Face.F) evF = ev
-        }
+        // Capture F manually
+        val beforeF = analyzer.processFrame(imgF, box)
+        assertNull(beforeF.justCapturedFace)
+        assertFalse(beforeF.isDuplicateCenterWarning)
+        val evF = analyzer.triggerManualCapture()
         assertNotNull("Face F should capture", evF)
+        assertEquals(Face.F, evF!!.justCapturedFace)
         assertEquals(Face.R, analyzer.currentGuide().face)
 
-        // Holding F after cooldown must be rejected by anti-duplicate center guard!
-        repeat(10) {
-            val ev = analyzer.processFrame(imgF, box)
-            assertFalse("Anti-duplicate guard must reject holding F again", ev.justCapturedFace != null)
-            assertFalse(ev.capturedFaces.containsKey(Face.R))
-        }
+        // Feeding F again raises non-blocking duplicate warning and never auto-captures
+        val dupEval = analyzer.processFrame(imgF, box)
+        assertTrue("Expected duplicate center warning", dupEval.isDuplicateCenterWarning)
+        assertNull("processFrame must never auto-capture", dupEval.justCapturedFace)
+        assertFalse(dupEval.statusMessageVi.contains("tự động", ignoreCase = true))
 
-        // Capture R and B
-        var capturedR = false
-        repeat(6) {
-            if (analyzer.processFrame(imgR, box).justCapturedFace == Face.R) capturedR = true
-        }
-        assertTrue(capturedR)
+        // Duplicate warning does NOT block manual capture if user insists
+        val forcedR = analyzer.triggerManualCapture()
+        assertNotNull("Manual capture must remain allowed despite duplicate warning", forcedR)
+        assertEquals(Face.R, forcedR!!.justCapturedFace)
+        assertEquals(Face.B, analyzer.currentGuide().face)
 
-        var capturedB = false
-        repeat(8) {
-            if (analyzer.processFrame(imgB, box).justCapturedFace == Face.B) capturedB = true
-        }
-        assertTrue(capturedB)
+        // Capture B
+        val beforeB = analyzer.processFrame(imgB, box)
+        assertFalse(beforeB.isDuplicateCenterWarning)
+        assertEquals(Face.B, analyzer.triggerManualCapture()?.justCapturedFace)
         assertEquals(Face.L, analyzer.currentGuide().face)
 
         // retakeFace(R) rewinds target to R while keeping F and B captured
@@ -347,11 +386,10 @@ class SixFaceVisionPipelineTest {
         assertTrue(afterRetake.capturedFaces.containsKey(Face.F))
         assertTrue(afterRetake.capturedFaces.containsKey(Face.B))
         assertFalse(afterRetake.capturedFaces.containsKey(Face.R))
+        assertFalse(afterRetake.isDuplicateCenterWarning)
 
         // Re-capture R -> currentGuide jumps straight to L (next uncaptured)
-        repeat(6) {
-            analyzer.processFrame(imgR, box)
-        }
+        assertEquals(Face.R, analyzer.triggerManualCapture()?.justCapturedFace)
         assertEquals(Face.L, analyzer.currentGuide().face)
 
         // stepBack removes the last captured face (B), leaving F and R
@@ -361,6 +399,42 @@ class SixFaceVisionPipelineTest {
         assertTrue(afterStepBack.capturedFaces.containsKey(Face.F))
         assertTrue(afterStepBack.capturedFaces.containsKey(Face.R))
         assertFalse(afterStepBack.capturedFaces.containsKey(Face.B))
+
+        // reset clears all captured faces and latestSample
+        analyzer.reset()
+        assertEquals(Face.F, analyzer.currentGuide().face)
+        assertNull("reset must clear latestSample so immediate capture returns null", analyzer.triggerManualCapture())
+    }
+
+    @Test
+    fun sceneChangeResetsRollingBufferBeforeMedianFusion() {
+        val box = SquareBox(60f, 60f, 180f)
+        val rng = Random(99)
+        val cube = CubeEngine.createSolvedCube()
+        val analyzer = SixFaceCaptureAnalyzer(
+            fusionWindowSize = 5,
+            minCenterDistinctDeltaE = 18.0,
+            bufferResetDeltaE = 12.0,
+        )
+
+        val imgF = renderFlatFace(cube, Face.F, box, 1.0, rng, includeGlare = false)
+        val imgR = renderFlatFace(cube, Face.R, box, 1.0, rng, includeGlare = false)
+        val refF = SquareGridSampler.sample3x3(imgF, box)
+        val refR = SquareGridSampler.sample3x3(imgR, box)
+
+        // Fill rolling buffer with 4 frames of F
+        repeat(4) {
+            analyzer.processFrame(imgF, box)
+        }
+        // Switch abruptly to R and capture immediately
+        analyzer.processFrame(imgR, box)
+        val captured = analyzer.triggerManualCapture()
+        assertNotNull(captured)
+        val storedPatches = captured!!.capturedFaces.getValue(Face.F)
+        val distToR = ColorSpace.deltaE2000(storedPatches[4].lab, refR[4].lab)
+        val distToF = ColorSpace.deltaE2000(storedPatches[4].lab, refF[4].lab)
+        assertTrue("Expected buffer reset to preserve R (distToR=$distToR)", distToR < 5.0)
+        assertTrue("Expected captured median NOT polluted by F (distToF=$distToF)", distToF > 18.0)
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.rubikscan2.ui.solve
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -194,91 +192,120 @@ fun SolvePlayerScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Active Move Explanation Card
+        // All-Moves Grid Card (zero horizontal scrolling)
         Surface(
             color = SurfaceSlate,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, if (isFinished) SolvedGreenBright.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)),
+                .border(
+                    1.dp,
+                    if (isFinished) SolvedGreenBright.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f),
+                    RoundedCornerShape(14.dp),
+                ),
         ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Compact header row
+                Row(
                     modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isFinished) SolvedGreen else SignalRed),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = activeMove?.raw ?: "✓",
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isFinished) "Khối Rubik đã hoàn thành!" else activeMove!!.descriptionVi,
-                        color = Color.White,
-                        fontSize = 14.sp,
+                        text = if (isFinished) "Khối Rubik đã hoàn thành!" else "Toàn bộ nước đi (${moves.size})",
+                        color = if (isFinished) SolvedGreenBright else Color.White,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = if (isFinished) "Bấm Đặt lại để xem lại từng bước." else "Kéo khối 3D để xoay góc nhìn • Chạm đúp đặt lại góc.",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isFinished) SolvedGreen else SignalRed)
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = activeMove?.raw ?: "✓",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
-            }
-        }
 
-        Spacer(Modifier.height(10.dp))
-
-        // Interactive Move Ribbon
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            moves.forEachIndexed { idx, move ->
-                val active = idx == currentIndex
-                val done = idx < currentIndex
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            when {
-                                active -> Color.White
-                                done -> SolvedGreen.copy(alpha = 0.25f)
-                                else -> SurfaceSlate
-                            },
-                        )
-                        .border(
-                            1.dp,
-                            if (active) Color.White else Color.White.copy(alpha = 0.12f),
-                            RoundedCornerShape(8.dp),
-                        )
-                        .clickable {
-                            isPlaying = false
-                            currentIndex = idx
-                            animProgress = 0f
-                        }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                ) {
+                // Body
+                if (moves.isEmpty()) {
                     Text(
-                        text = move.raw,
-                        color = if (active) BgObsidian else Color.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = "Khối Rubik đã ở trạng thái giải sẵn.",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                     )
+                } else {
+                    val columns = 7
+                    val rows = moves.chunked(columns)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        rows.forEachIndexed { rowIndex, rowMoves ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                rowMoves.forEachIndexed { colIndex, move ->
+                                    val idx = rowIndex * columns + colIndex
+                                    val active = idx == currentIndex
+                                    val done = idx < currentIndex
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                when {
+                                                    active -> SignalRed
+                                                    done -> SolvedGreen.copy(alpha = 0.28f)
+                                                    else -> BgObsidian.copy(alpha = 0.72f)
+                                                },
+                                            )
+                                            .border(
+                                                width = if (active) 1.5.dp else 1.dp,
+                                                color = when {
+                                                    active -> Color.White
+                                                    done -> SolvedGreenBright.copy(alpha = 0.55f)
+                                                    else -> Color.White.copy(alpha = 0.14f)
+                                                },
+                                                shape = RoundedCornerShape(8.dp),
+                                            )
+                                            .clickable {
+                                                isPlaying = false
+                                                currentIndex = idx
+                                                animProgress = 0f
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = move.raw,
+                                            color = if (done) SolvedGreenBright else Color.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                repeat(columns - rowMoves.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
